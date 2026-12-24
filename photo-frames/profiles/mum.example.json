@@ -1,0 +1,15 @@
+{
+  "id": "mum",
+  "name": "Mum",
+  "location": { "name": "Reading", "lat": 51.4543, "lon": -0.9781, "tz": "Europe/London" },
+  "clock": "12h",
+  "interval": 30,
+  "photos": {
+    "immichAlbums": ["00000000-0000-0000-0000-000000000000"],
+    "googleAlbums": ["https://photos.app.goo.gl/REPLACE_WITH_MUMS_SHARE_LINK"]
+  },
+  "quotes": { "sets": ["bible"], "sabbath": true, "every": 8 },
+  "nba": null,
+  "calendars": [],
+  "night": { "from": "22:30", "to": "06:30" }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="robots" content="noindex">
+  <title>Photo frame</title>
+  <link rel="stylesheet" href="/src/frame.css">
+</head>
+<body>
+  <div id="stage">
+    <div class="layer"><canvas class="bg" width="128" height="80"></canvas><img class="photo" alt=""><div class="card"></div></div>
+    <div class="layer"><canvas class="bg" width="128" height="80"></canvas><img class="photo" alt=""><div class="card"></div></div>
+  </div>
+  <div id="caption"></div>
+  <div id="hud">
+    <div class="when"><div id="clock"></div><div id="date"></div></div>
+    <div id="weather"></div>
+  </div>
+  <div id="night"><div id="night-clock"></div></div>
+  <div id="msg"></div>
+  <script type="module" src="/src/frame.js"></script>
+</body>
+</html>

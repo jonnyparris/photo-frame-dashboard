@@ -1,0 +1,27 @@
+{
+  "name": "photo-frames",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "npm test && cf deploy",
+    "test": "vitest run",
+    "frame": "node scripts/frame.mjs",
+    "tail": "npx wrangler@latest tail photo-frames"
+  },
+  "dependencies": {
+    "ical.js": "^2.2.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-beta.sha-52b0dc0e9",
+    "cf": "^1.0.0-beta.12",
+    "vite": "^7.3.7",
+    "vitest": "^3.2.4"
+  },
+  "allowScripts": {
+    "workerd@1.20261217.1": true,
+    "esbuild@0.28.2": true
+  }
+}

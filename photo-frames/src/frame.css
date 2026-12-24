@@ -1,0 +1,66 @@
+/* Photo frame page. Targets Android WebView 106 on a 1280x800 panel: no :has(), nesting,
+   oklch() or color-mix(). Only opacity and transform animate, so the A33's GPU keeps up. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; cursor: none; }
+body { font-family: Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+
+#stage, .layer, .bg, .photo, .card, #night, #msg { position: absolute; inset: 0; }
+.layer { opacity: 0; transition: opacity 1.6s ease; }
+.layer.on { opacity: 1; }
+.bg { width: 100%; height: 100%; transform: scale(1.15); opacity: .55; }
+.photo { width: 100%; height: 100%; object-fit: contain; }
+.photo.fill { object-fit: cover; }
+.layer.on .photo.move { animation: drift var(--dur, 30s) linear forwards; }
+.layer.on .photo.move.alt { animation-name: drift-alt; }
+@keyframes drift { from { transform: scale(1); } to { transform: scale(1.07) translate(-1%, -1%); } }
+@keyframes drift-alt { from { transform: scale(1.07) translate(1%, 1%); } to { transform: scale(1); } }
+
+/* Cards: quote, NBA, calendar. Shown as their own slides over a dimmed photo. */
+.card { display: none; align-items: center; justify-content: center; padding: 7vh 9vw 22vh; background: rgba(8, 10, 14, .62); }
+.layer.is-card .card { display: flex; }
+.layer.is-card .photo { opacity: .5; }
+.quote { max-width: 980px; text-align: center; }
+.quote .greet { font-size: 2.1vw; letter-spacing: .3em; text-transform: uppercase; color: #f3d9a4; margin-bottom: 3.2vh; }
+.quote .text { font-family: "Noto Serif", Georgia, "Times New Roman", serif; font-size: 3.7vw; line-height: 1.38; text-shadow: 0 2px 18px rgba(0,0,0,.6); }
+.quote .text.long { font-size: 2.9vw; }
+.quote .text.xlong { font-size: 2.4vw; }
+.quote .by { margin-top: 3.4vh; font-size: 1.75vw; color: rgba(255,255,255,.75); letter-spacing: .04em; }
+.panel { width: 100%; max-width: 1060px; }
+.panel h2 { font-weight: 300; font-size: 2.2vw; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.7); margin-bottom: 3vh; }
+.panel .cols { display: flex; gap: 4vw; }
+.panel .col { flex: 1; min-width: 0; }
+.panel h3 { font-weight: 500; font-size: 1.5vw; color: #f3d9a4; margin: 0 0 1.6vh; letter-spacing: .08em; text-transform: uppercase; }
+.game { display: flex; align-items: center; gap: 1vw; font-size: 1.9vw; padding: 1.1vh 0; border-bottom: 1px solid rgba(255,255,255,.12); }
+.game img { width: 2.6vw; height: 2.6vw; object-fit: contain; }
+.game .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game .s { font-variant-numeric: tabular-nums; color: rgba(255,255,255,.85); }
+.game.mine .t { color: #f3d9a4; font-weight: 500; }
+.hero { display: flex; align-items: center; gap: 2vw; margin-bottom: 4vh; font-size: 2.6vw; }
+.hero img { width: 6vw; height: 6vw; object-fit: contain; }
+.hero .sub { font-size: 1.6vw; color: rgba(255,255,255,.7); margin-top: .6vh; }
+.event { display: flex; gap: 2vw; font-size: 2vw; padding: 1.3vh 0; border-bottom: 1px solid rgba(255,255,255,.12); }
+.event .d { width: 17vw; color: #f3d9a4; flex: none; }
+.event .l { color: rgba(255,255,255,.6); font-size: 1.5vw; margin-left: auto; }
+
+/* Clock and weather along the bottom. */
+#hud { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 3.4vw 3.2vh; background: linear-gradient(to top, rgba(0,0,0,.55), rgba(0,0,0,0)); height: 30vh; pointer-events: none; text-shadow: 0 1px 12px rgba(0,0,0,.55); }
+#clock { font-size: 7.4vw; font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+#clock small { font-size: .32em; font-weight: 300; margin-left: .3em; letter-spacing: .05em; }
+#date { font-size: 1.9vw; font-weight: 300; margin-top: 1vh; color: rgba(255,255,255,.88); }
+#weather { text-align: right; }
+#weather .now { display: flex; align-items: center; justify-content: flex-end; gap: 1vw; font-size: 4.6vw; font-weight: 200; line-height: 1; }
+#weather .now svg { width: 4.8vw; height: 4.8vw; }
+#weather .hilo { font-size: 1.6vw; color: rgba(255,255,255,.85); margin-top: .8vh; }
+#weather .days { display: flex; gap: 1.8vw; justify-content: flex-end; margin-top: 1.4vh; font-size: 1.35vw; color: rgba(255,255,255,.8); }
+#weather .days div { text-align: center; }
+#weather .days svg { width: 2.2vw; height: 2.2vw; display: block; margin: .3vh auto; }
+#caption { position: absolute; top: 3.4vh; left: 3.4vw; font-size: 1.5vw; padding: .7vh 1.2vw; border-radius: 999px; background: rgba(0,0,0,.35); color: rgba(255,255,255,.9); opacity: 0; transition: opacity 1.2s ease; }
+#caption.on { opacity: 1; }
+
+#night { display: none; background: #000; align-items: center; justify-content: center; }
+body.night #night { display: flex; }
+body.night #hud, body.night #caption { display: none; }
+#night-clock { font-size: 9vw; font-weight: 200; color: rgba(255,255,255,.22); font-variant-numeric: tabular-nums; }
+
+#msg { display: none; align-items: center; justify-content: center; text-align: center; padding: 10vw; font-size: 2.4vw; line-height: 1.5; color: rgba(255,255,255,.8); }
+#msg.on { display: flex; }

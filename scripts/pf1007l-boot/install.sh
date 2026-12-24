@@ -22,7 +22,7 @@ esac
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-CONF="$HERE/frame-boot.conf"
+CONF="${FRAME_BOOT_CONF:-$HERE/frame-boot.conf}" # scripts/gift-frame.sh passes a per-frame copy
 DEV_TMP=/data/local/tmp/frame-boot
 DEV_CONF=/data/local/frame-boot.conf
 HOOK_LINE='exec /system/bin/sh /system/bin/frame-boot-hook.sh'
