@@ -1,6 +1,6 @@
 // Photo sources. The frame never talks to Immich or Google itself:
 // - Immich (Ruskin's server, through the Cloudflare Tunnel at IMMICH_HOST): the Worker lists the
-//   allowlisted albums with a read-only key and serves previews through /img/i/<id>/<sig>.
+//   allowlisted albums with a read-only key and serves previews through /img/i/<frame>/<id>/<sig>.
 //   The key never leaves the Worker; the signature stops anyone using /img as an open proxy.
 // - Google Photos (the family's albums): Google's Library API cannot read user albums since
 //   2025-03-31, so the frame uses the album's public share link. The Worker reads the share

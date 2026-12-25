@@ -26,7 +26,7 @@
     "every": 8
   },
   "nba": {
-    "team": null,
+    "team": "NY",
     "every": 10
   },
   "calendars": [],

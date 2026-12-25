@@ -16,7 +16,8 @@ them, or by saying so in the session.
    cd photo-frames
    npm install
    npm run frame -- secrets      # uploads IMMICH_KEY_* (and sets SIGNING_KEY if missing)
-   npm run frame -- albums       # album ids, for the profiles
+   npm run frame -- albums mum   # album ids visible to Mum's key
+   npm run frame -- albums jr    # album ids visible to Jr's key
    ```
 2. **Google share links.** Mum and Jr each pick a Google Photos album, then tap Share >
    Create link (or turn on Link sharing) and send you the `https://photos.app.goo.gl/...` link.

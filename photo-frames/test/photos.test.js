@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { immichAlbumItems, immichKeyFor, parseGoogleAlbum, swr } from '../worker/photos.js';
+import { framePhotos, immichAlbumItems, immichKeyFor, parseGoogleAlbum, swr } from '../worker/photos.js';
+import { verify } from '../worker/util.js';
 
 // Shape copied from a real share page (ids replaced): two photos, a repeat, then the album
 // cover, which has no media key in front and must be skipped.
@@ -95,12 +96,35 @@ describe('swr', () => {
   });
 });
 
-describe('immichKeyFor', () => {
+describe('immichKeyFor and per-frame isolation', () => {
   it('picks a per-frame secret over the shared fallback and throws if none exist', () => {
     const env = { IMMICH_KEY: 'shared', IMMICH_KEY_MUM: 'mum-k', IMMICH_KEY_JR_ROOM: 'jr-k' };
     expect(immichKeyFor(env, 'mum')).toBe('mum-k');
     expect(immichKeyFor(env, 'jr-room')).toBe('jr-k');
     expect(immichKeyFor(env, 'other')).toBe('shared');
     expect(() => immichKeyFor({}, 'mum')).toThrow(/no Immich key/);
+  });
+  it('uses each frame key, separates KV entries, and binds preview signatures to the frame id', async () => {
+    const env = { ...fakeEnv(), IMMICH_HOST: 'https://p.example', IMMICH_KEY_MUM: 'k-mum', IMMICH_KEY_JR: 'k-jr', SIGNING_KEY: 'sig-secret' };
+    const seenKeys = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      seenKeys.push(init.headers['x-api-key']);
+      return new Response(JSON.stringify({ assets: { items: [{ id: '11111111-1111-1111-1111-111111111111', type: 'IMAGE', localDateTime: '2026-05-01T10:00:00Z' }] } }),
+        { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    try {
+      const album = '73b8d43b-b5ce-4022-b994-8117303b20cf';
+      const mum = await framePhotos(env, ctx(), { id: 'mum', photos: { immichAlbums: [album], googleAlbums: [] } });
+      const jr = await framePhotos(env, ctx(), { id: 'jr', photos: { immichAlbums: [album], googleAlbums: [] } });
+      expect(seenKeys).toEqual(['k-mum', 'k-jr']);
+      expect(env.writes).toEqual(['src:immich:mum:' + album, 'src:immich:jr:' + album]);
+      const [, , , fMum, aMum, sigMum] = mum.photos[0].src.split('/');
+      const [, , , fJr, aJr, sigJr] = jr.photos[0].src.split('/');
+      expect(fMum).toBe('mum');
+      expect(fJr).toBe('jr');
+      expect(sigMum).not.toBe(sigJr);
+      expect(await verify('sig-secret', 'i:mum:' + aMum, sigMum)).toBe(true);
+      expect(await verify('sig-secret', 'i:jr:' + aJr, sigMum)).toBe(false);
+    } finally { fetchMock.mockRestore(); }
   });
 });

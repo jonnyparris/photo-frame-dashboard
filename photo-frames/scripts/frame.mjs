@@ -47,9 +47,10 @@ function devVars() {
   return out;
 }
 
-function immichKeys() {
+function immichKeys(fromEnv = false) {
   const out = {};
-  for (const [k, v] of Object.entries({ ...devVars(), ...process.env })) {
+  const src = fromEnv ? { ...devVars(), ...process.env } : devVars();
+  for (const [k, v] of Object.entries(src)) {
     if ((k === 'IMMICH_KEY' || /^IMMICH_KEY_[A-Z0-9_]+$/.test(k)) && v) out[k] = v;
   }
   return out;
@@ -181,10 +182,15 @@ const commands = {
     console.log('(frames check in every 10 min; the record is rewritten at most every 30 min)');
   },
   async albums() {
-    const keys = immichKeys();
-    const wanted = id ? 'IMMICH_KEY_' + id.toUpperCase().replace(/-/g, '_') : '';
-    const key = (wanted && keys[wanted]) || keys.IMMICH_KEY || Object.values(keys)[0]
-      || die('put IMMICH_KEY=... or IMMICH_KEY_<ID>=... in photo-frames/.dev.vars (or the env)');
+    const keys = immichKeys(true);
+    let key;
+    if (id) {
+      const wanted = 'IMMICH_KEY_' + id.toUpperCase().replace(/-/g, '_');
+      key = keys[wanted] || keys.IMMICH_KEY || die('no ' + wanted + ' (or IMMICH_KEY) in photo-frames/.dev.vars');
+    } else {
+      const names = Object.keys(keys);
+      key = keys.IMMICH_KEY || (names.length === 1 ? keys[names[0]] : die('pass a frame id: npm run frame -- albums <id> (keys found: ' + (names.join(', ') || 'none') + ')'));
+    }
     const res = await fetch(IMMICH_HOST + '/api/albums', { headers: { 'x-api-key': key } });
     if (!res.ok) die('Immich /api/albums: HTTP ' + res.status + (res.status === 403 ? ' (the key needs album.read)' : ''));
     for (const a of await res.json()) console.log(a.id + '  ' + String(a.assetCount).padStart(5) + '  ' + a.albumName);
@@ -196,15 +202,18 @@ const commands = {
     console.log('rotated SIGNING_KEY (active frames pick up new image URLs within 30 min)');
   },
   async secrets() {
-    const keys = immichKeys();
+    const keys = immichKeys(false);
     const names = Object.keys(keys);
     if (!names.length) die('put IMMICH_KEY=... or IMMICH_KEY_<ID>=... in photo-frames/.dev.vars first');
     const put = (name, value) => execFileSync('npx', ['cf', 'workers', 'secrets', 'update', name, '--worker', 'photo-frames', '--type', 'secret_text', '--text', value],
       { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
     for (const name of names) put(name, keys[name]);
-    const live = execFileSync('npx', ['cf', 'workers', 'secrets', 'list', '--worker', 'photo-frames'],
+    const raw = execFileSync('npx', ['cf', 'workers', 'secrets', 'list', '--worker', 'photo-frames'],
       { cwd: root, encoding: 'utf8', env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
-    if (!live.includes('"SIGNING_KEY"')) put('SIGNING_KEY', randomBytes(32).toString('base64url'));
+    let list;
+    try { list = JSON.parse(raw); } catch { die('unexpected output from `cf workers secrets list`; not touching SIGNING_KEY'); }
+    if (!Array.isArray(list)) die('unexpected JSON from `cf workers secrets list`; not touching SIGNING_KEY');
+    if (!list.some((s) => s && s.name === 'SIGNING_KEY')) put('SIGNING_KEY', randomBytes(32).toString('base64url'));
     console.log('updated ' + names.join(', ') + ' on photo-frames');
   },
 };
