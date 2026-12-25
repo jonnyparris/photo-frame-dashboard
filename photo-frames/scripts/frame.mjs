@@ -49,7 +49,7 @@ function devVars() {
 
 function immichKeys(fromEnv = false) {
   const out = {};
-  const src = fromEnv ? { ...devVars(), ...process.env } : devVars();
+  const src = fromEnv ? { ...process.env, ...devVars() } : devVars();
   for (const [k, v] of Object.entries(src)) {
     if ((k === 'IMMICH_KEY' || /^IMMICH_KEY_[A-Z0-9_]+$/.test(k)) && v) out[k] = v;
   }
@@ -212,7 +212,9 @@ const commands = {
       { cwd: root, encoding: 'utf8', env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
     let list;
     try { list = JSON.parse(raw); } catch { die('unexpected output from `cf workers secrets list`; not touching SIGNING_KEY'); }
-    if (!Array.isArray(list)) die('unexpected JSON from `cf workers secrets list`; not touching SIGNING_KEY');
+    if (!Array.isArray(list) || !list.every((s) => s && typeof s.name === 'string' && s.name)) {
+      die('unexpected JSON from `cf workers secrets list`; not touching SIGNING_KEY');
+    }
     if (!list.some((s) => s && s.name === 'SIGNING_KEY')) put('SIGNING_KEY', randomBytes(32).toString('base64url'));
     console.log('updated ' + names.join(', ') + ' on photo-frames');
   },
