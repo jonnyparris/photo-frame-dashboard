@@ -6,11 +6,11 @@
 //   npm run frame -- url <id>        print the kiosk URL for the frame
 //   npm run frame -- check <id>      ask the live Worker what the frame will show
 //   npm run frame -- status          when each frame last checked in, and any problems
-//   npm run frame -- albums          list Immich albums with their ids
+//   npm run frame -- albums [id]     list Immich albums with their ids
 //   npm run frame -- rotate <id>     new key (old one stops working); then scripts/set-kiosk-url.sh <new url>
 //   npm run frame -- revoke <id>     stop a frame (lost or given away)
 //   npm run frame -- rotate-signing  rotate SIGNING_KEY only (invalidates old signed Immich URLs)
-//   npm run frame -- secrets         put IMMICH_KEY (from .dev.vars) and a new SIGNING_KEY on the Worker
+//   npm run frame -- secrets         upload IMMICH_KEY* from .dev.vars (and set SIGNING_KEY if missing)
 //
 // Needs CLOUDFLARE_API_TOKEN for KV. Keys live in profiles/<id>.key (gitignored); the Worker
 // only stores their SHA-256.
@@ -35,12 +35,24 @@ const needId = () => { if (!/^[a-z0-9-]{1,32}$/.test(id || '')) die('usage: npm 
 const readKey = (i) => existsSync(keyPath(i)) ? readFileSync(keyPath(i), 'utf8').trim() : die('no key for ' + i + ': run `npm run frame -- new ' + i + '`');
 const kioskUrl = (i) => BASE + '/?k=' + readKey(i);
 
-function devVar(name) {
-  if (process.env[name]) return process.env[name];
+function devVars() {
+  const out = {};
   const f = root + '.dev.vars';
-  if (!existsSync(f)) return '';
-  const m = new RegExp('^' + name + '=(.*)$', 'm').exec(readFileSync(f, 'utf8'));
-  return m ? m[1].trim().replace(/^["']|["']$/g, '') : '';
+  if (existsSync(f)) {
+    for (const line of readFileSync(f, 'utf8').split(/\r?\n/)) {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line.trim());
+      if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  return out;
+}
+
+function immichKeys() {
+  const out = {};
+  for (const [k, v] of Object.entries({ ...devVars(), ...process.env })) {
+    if ((k === 'IMMICH_KEY' || /^IMMICH_KEY_[A-Z0-9_]+$/.test(k)) && v) out[k] = v;
+  }
+  return out;
 }
 
 async function kv(method, key, body) {
@@ -169,7 +181,10 @@ const commands = {
     console.log('(frames check in every 10 min; the record is rewritten at most every 30 min)');
   },
   async albums() {
-    const key = devVar('IMMICH_KEY') || die('put IMMICH_KEY=... in photo-frames/.dev.vars (or the env)');
+    const keys = immichKeys();
+    const wanted = id ? 'IMMICH_KEY_' + id.toUpperCase().replace(/-/g, '_') : '';
+    const key = (wanted && keys[wanted]) || keys.IMMICH_KEY || Object.values(keys)[0]
+      || die('put IMMICH_KEY=... or IMMICH_KEY_<ID>=... in photo-frames/.dev.vars (or the env)');
     const res = await fetch(IMMICH_HOST + '/api/albums', { headers: { 'x-api-key': key } });
     if (!res.ok) die('Immich /api/albums: HTTP ' + res.status + (res.status === 403 ? ' (the key needs album.read)' : ''));
     for (const a of await res.json()) console.log(a.id + '  ' + String(a.assetCount).padStart(5) + '  ' + a.albumName);
@@ -181,12 +196,16 @@ const commands = {
     console.log('rotated SIGNING_KEY (active frames pick up new image URLs within 30 min)');
   },
   async secrets() {
-    const key = devVar('IMMICH_KEY') || die('put IMMICH_KEY=... in photo-frames/.dev.vars first');
+    const keys = immichKeys();
+    const names = Object.keys(keys);
+    if (!names.length) die('put IMMICH_KEY=... or IMMICH_KEY_<ID>=... in photo-frames/.dev.vars first');
     const put = (name, value) => execFileSync('npx', ['cf', 'workers', 'secrets', 'update', name, '--worker', 'photo-frames', '--type', 'secret_text', '--text', value],
       { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
-    put('IMMICH_KEY', key);
-    put('SIGNING_KEY', randomBytes(32).toString('base64url'));
-    console.log('set IMMICH_KEY and a new SIGNING_KEY on photo-frames (frames fetch new image URLs within 30 min)');
+    for (const name of names) put(name, keys[name]);
+    const live = execFileSync('npx', ['cf', 'workers', 'secrets', 'list', '--worker', 'photo-frames'],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: ACCOUNT } });
+    if (!live.includes('"SIGNING_KEY"')) put('SIGNING_KEY', randomBytes(32).toString('base64url'));
+    console.log('updated ' + names.join(', ') + ' on photo-frames');
   },
 };
 

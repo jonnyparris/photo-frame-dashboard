@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { immichAlbumItems, parseGoogleAlbum, swr } from '../worker/photos.js';
+import { immichAlbumItems, immichKeyFor, parseGoogleAlbum, swr } from '../worker/photos.js';
 
 // Shape copied from a real share page (ids replaced): two photos, a repeat, then the album
 // cover, which has no media key in front and must be skipped.
@@ -92,5 +92,15 @@ describe('swr', () => {
       await expect(immichAlbumItems({ IMMICH_HOST: 'https://p.example', IMMICH_KEY: 'k' }, 'album-1'))
         .rejects.toThrow(/unexpected shape/);
     } finally { fetchMock.mockRestore(); }
+  });
+});
+
+describe('immichKeyFor', () => {
+  it('picks a per-frame secret over the shared fallback and throws if none exist', () => {
+    const env = { IMMICH_KEY: 'shared', IMMICH_KEY_MUM: 'mum-k', IMMICH_KEY_JR_ROOM: 'jr-k' };
+    expect(immichKeyFor(env, 'mum')).toBe('mum-k');
+    expect(immichKeyFor(env, 'jr-room')).toBe('jr-k');
+    expect(immichKeyFor(env, 'other')).toBe('shared');
+    expect(() => immichKeyFor({}, 'mum')).toThrow(/no Immich key/);
   });
 });

@@ -6,7 +6,7 @@
 //   GET  /api/nba      last night's results and tonight's games (profiles with nba)
 //   GET  /api/calendar next two weeks from the profile's ICS links
 //   POST /api/hello    heartbeat; `npm run frame -- status` reads it
-//   GET  /img/i/<asset>/<sig>  signed, edge-cached Immich preview (no frame key needed)
+//   GET  /img/i/<frame>/<asset>/<sig>  signed, edge-cached Immich preview (no frame key needed)
 // /api/* needs the frame key (?k=...). Each frame has its own key; its profile is in KV at
 // frame:<sha256(key)>, so a lost frame is revoked by deleting one KV entry.
 import { framePhotos, immichPreview } from './photos.js';
@@ -32,17 +32,18 @@ async function loadProfile(env, key) {
   return p;
 }
 
-async function image(request, env, ctx, assetId, sig) {
-  if (!/^[0-9a-f-]{36}$/i.test(assetId) || !(await verify(env.SIGNING_KEY, 'i:' + assetId, sig))) {
+async function image(request, env, ctx, frameId, assetId, sig) {
+  if (!/^[a-z0-9-]{1,32}$/.test(frameId) || !/^[0-9a-f-]{36}$/i.test(assetId)
+    || !(await verify(env.SIGNING_KEY, 'i:' + frameId + ':' + assetId, sig))) {
     return new Response('not found', { status: 404 });
   }
   const cache = caches.default;
-  const key = new Request(new URL(request.url).origin + '/img/i/' + assetId + '/' + sig);
+  const key = new Request(new URL(request.url).origin + '/img/i/' + frameId + '/' + assetId + '/' + sig);
   const hit = await cache.match(key);
   if (hit) return hit;
   let upstream;
-  try { upstream = await immichPreview(env, assetId); } catch (e) {
-    console.log('IMG ' + assetId + ' ' + e.message);
+  try { upstream = await immichPreview(env, assetId, frameId); } catch (e) {
+    console.log('IMG ' + frameId + '/' + assetId + ' ' + e.message);
     return new Response('upstream error', { status: 502, headers: { 'cache-control': 'no-store' } });
   }
   const ct = upstream.headers.get('content-type') || '';
@@ -106,8 +107,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const img = /^\/img\/i\/([^/]+)\/([^/]+)$/.exec(path);
-    if (img) return image(request, env, ctx, img[1], img[2]);
+    const img = /^\/img\/i\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(path);
+    if (img) return image(request, env, ctx, img[1], img[2], img[3]);
     if (path.startsWith('/api/')) {
       const profile = await loadProfile(env, url.searchParams.get('k'));
       if (!profile) return json({ error: 'unknown frame key' }, 401);

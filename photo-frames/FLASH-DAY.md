@@ -1,6 +1,6 @@
 # Flash day: turn a new frame into a gift frame
 
-Written so a cheap model (or Ruskin) can follow it step by step. `<id>` is `mum` or `bro`.
+Written so a cheap model (or Ruskin) can follow it step by step. `<id>` is `mum` or `jr`.
 Run commands from the repository root unless a step says `cd photo-frames`.
 
 **Stop at the first failure.** Don't edit a hash, size or guard in a script to make it pass.
@@ -9,20 +9,19 @@ them, or by saying so in the session.
 
 ## 0. Once, before the first frame (Ruskin)
 
-1. **Immich key.** In Immich (https://p.jonnyparris.club), go to Account Settings > API Keys >
-   New API Key. Name it `photo-frames` and tick only `asset.read`, `asset.view` and `album.read`.
-   Then:
+1. **Immich keys.** In Immich (https://p.jonnyparris.club), create a read-only API key per
+   frame (`asset.read`, `asset.view`, `album.read`), put `IMMICH_KEY_MUM=...` and
+   `IMMICH_KEY_JR=...` in `photo-frames/.dev.vars`, then run:
    ```sh
    cd photo-frames
-   echo 'IMMICH_KEY=<the key>' > .dev.vars
    npm install
-   npm run frame -- secrets      # puts IMMICH_KEY and a new SIGNING_KEY on the Worker
+   npm run frame -- secrets      # uploads IMMICH_KEY_* (and sets SIGNING_KEY if missing)
    npm run frame -- albums       # album ids, for the profiles
    ```
-2. **Google share links.** Mum and bro each pick a Google Photos album, then tap Share >
+2. **Google share links.** Mum and Jr each pick a Google Photos album, then tap Share >
    Create link (or turn on Link sharing) and send you the `https://photos.app.goo.gl/...` link.
    Anyone with the link can see the album. That's the same as any shared album.
-3. **Bro's NBA team.** It's an ESPN abbreviation (BOS, LAL, GS, NY...). Use `null` for all games.
+3. **Jr's NBA team.** It's an ESPN abbreviation (BOS, LAL, GS, NY...). Use `null` for all games.
 
 ## 1. Profile (before plugging the frame in)
 
@@ -97,7 +96,7 @@ If you don't know it, leave your network on. At their house they do the same two
 | --- | --- |
 | Is mum's frame alive? | `npm run frame -- status` |
 | Change albums, quotes, night hours, NBA team | edit `profiles/<id>.json`, `npm run frame -- push <id>` |
-| Add bro's school calendar | add `{"url": "<ics link>", "label": "School"}` to `calendars`, push |
+| Add Jr's school calendar | add `{"url": "<ics link>", "label": "School"}` to `calendars`, push |
 | Frame lost | `npm run frame -- revoke <id>` then `npm run frame -- rotate-signing` |
 | Frame broken / retired | `npm run frame -- revoke <id>` |
 | Change the look or code | edit, `npm run deploy` (frames reload themselves within 5 min) |

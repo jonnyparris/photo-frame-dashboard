@@ -6,7 +6,8 @@ import { bindings, defineConfig } from "cf/config";
 // touched by this one.
 //
 // Secrets (cf workers secrets update <NAME> --worker photo-frames --type secret_text --text <v>):
-// - IMMICH_KEY:  Immich API key with only asset.read, asset.view and album.read
+// - IMMICH_KEY_<ID>: per-frame Immich API key (asset.read, asset.view, album.read), e.g.
+//   IMMICH_KEY_MUM, IMMICH_KEY_JR. Falls back to IMMICH_KEY if no per-frame key is set.
 // - SIGNING_KEY: random string; signs image URLs so the Worker is not an open Immich proxy
 // Plain vars below. Existing secrets survive `cf deploy`.
 export default defineConfig({
@@ -25,7 +26,8 @@ export default defineConfig({
 		env: {
 			FRAMES: bindings.kv({ id: "e73803437dbb4e568e101b37c5c4a112" }),
 			IMMICH_HOST: bindings.text("https://p.jonnyparris.club"),
-			IMMICH_KEY: bindings.secret(),
+			IMMICH_KEY_MUM: bindings.secret(),
+			IMMICH_KEY_JR: bindings.secret(),
 			SIGNING_KEY: bindings.secret(),
 		},
 	},

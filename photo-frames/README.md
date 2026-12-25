@@ -30,7 +30,7 @@ shape). `worker/profile.js` lists every field and checks them on upload.
 | Frame | Quotes | Extras |
 | --- | --- | --- |
 | mum | `bible` + Sabbath, 12-hour clock | none |
-| bro | `serenity` + `family` | NBA; school calendar later (add to `calendars`) |
+| jr | `serenity` + `family` | NBA; school calendar later (add to `calendars`) |
 
 ## How it works
 
@@ -40,7 +40,7 @@ frame (WebView) ──?k=key──▶ photo-frames Worker ──▶ KV: frame:<s
                                  ├─▶ Immich (p.jonnyparris.club, read-only key, Worker only)
                                  ├─▶ Google Photos share pages (scraped, cached 1 h)
                                  ├─▶ Open-Meteo, ESPN, ICS links (edge-cached)
-frame ◀── /img/i/<asset>/<sig> ──┘  Immich previews, HMAC-signed, cached at the edge for a year
+frame ◀── /img/i/<frame>/<asset>/<sig> ──┘  Immich previews, HMAC-signed, cached at the edge for a year
 frame ◀── lh3.googleusercontent.com  Google photos load straight from Google
 ```
 
@@ -73,7 +73,8 @@ npm run frame                    # lists the frame commands (new, push, url, che
 node scripts/build-bible.mjs     # rebuild quotes/bible-kjv.json after editing its verse list
 ```
 
-Secrets on the Worker: `IMMICH_KEY` and `SIGNING_KEY`. Set both with `npm run frame -- secrets`.
+Secrets on the Worker: per-frame `IMMICH_KEY_<ID>` (e.g. `IMMICH_KEY_MUM`, `IMMICH_KEY_JR`,
+falling back to `IMMICH_KEY`) and `SIGNING_KEY`. Upload with `npm run frame -- secrets`.
 Plain settings are in `cloudflare.config.ts`.
 
 ## Changing things

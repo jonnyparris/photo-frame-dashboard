@@ -42,23 +42,32 @@ export async function swr(env, ctx, key, ttl, fetcher, { allowEmpty = false } = 
 }
 
 // ---------------------------------------------------------------- Immich
-async function immichFetch(env, path, init = {}) {
+// Each frame can have its own Immich key (IMMICH_KEY_<ID>, e.g. IMMICH_KEY_MUM) so it can be
+// revoked in Immich without touching other frames. Falls back to a shared IMMICH_KEY.
+export function immichKeyFor(env, profileId) {
+  const named = profileId ? env['IMMICH_KEY_' + profileId.toUpperCase().replace(/-/g, '_')] : '';
+  const key = named || env.IMMICH_KEY;
+  if (!key) throw new Error('no Immich key configured for ' + (profileId || 'default'));
+  return key;
+}
+
+async function immichFetch(env, path, init = {}, profileId = '') {
   const res = await fetch(env.IMMICH_HOST.replace(/\/$/, '') + path, {
     ...init,
-    headers: { 'x-api-key': env.IMMICH_KEY, accept: 'application/json', ...(init.headers || {}) },
+    headers: { 'x-api-key': immichKeyFor(env, profileId), accept: 'application/json', ...(init.headers || {}) },
   });
   if (!res.ok) throw new Error('immich ' + path.split('?')[0] + ' HTTP ' + res.status);
   return res;
 }
 
-export async function immichAlbumItems(env, albumId) {
+export async function immichAlbumItems(env, albumId, profileId = '') {
   const items = [];
   for (let page = 1; page && page <= 20; ) {
     const res = await immichFetch(env, '/api/search/metadata', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ albumIds: [albumId], type: 'IMAGE', page, size: 1000 }),
-    });
+    }, profileId);
     const d = await res.json();
     if (!d || !d.assets || !Array.isArray(d.assets.items)) throw new Error('immich search returned unexpected shape');
     for (const a of d.assets.items) {
@@ -71,15 +80,15 @@ export async function immichAlbumItems(env, albumId) {
   return items;
 }
 
-export async function immichAlbums(env) {
-  const res = await immichFetch(env, '/api/albums');
+export async function immichAlbums(env, profileId = '') {
+  const res = await immichFetch(env, '/api/albums', {}, profileId);
   return (await res.json()).map((a) => ({ id: a.id, name: a.albumName, count: a.assetCount }));
 }
 
 // Preview (about 1440 px, JPEG or WebP): originals can be 12 MP HEIC, which the frame's
 // WebView cannot decode and its 1 GB of RAM should not hold.
-export async function immichPreview(env, assetId) {
-  return immichFetch(env, '/api/assets/' + assetId + '/thumbnail?size=preview', { headers: { accept: 'image/*' } });
+export async function immichPreview(env, assetId, profileId = '') {
+  return immichFetch(env, '/api/assets/' + assetId + '/thumbnail?size=preview', { headers: { accept: 'image/*' } }, profileId);
 }
 
 // ---------------------------------------------------------------- Google Photos
@@ -124,7 +133,7 @@ export async function googleAlbumItems(shareUrl) {
 export async function framePhotos(env, ctx, profile) {
   const jobs = [];
   for (const id of profile.photos.immichAlbums) {
-    jobs.push({ kind: 'immich', ref: id, run: () => swr(env, ctx, 'src:immich:' + id, IMMICH_TTL, () => immichAlbumItems(env, id), { allowEmpty: true }) });
+    jobs.push({ kind: 'immich', ref: id, run: () => swr(env, ctx, 'src:immich:' + profile.id + ':' + id, IMMICH_TTL, () => immichAlbumItems(env, id, profile.id), { allowEmpty: true }) });
   }
   for (const url of profile.photos.googleAlbums) {
     jobs.push({ kind: 'google', ref: url, run: async () => swr(env, ctx, 'src:google:' + (await sha256hex(url)).slice(0, 32), GOOGLE_TTL, () => googleAlbumItems(url)) });
@@ -142,7 +151,7 @@ export async function framePhotos(env, ctx, profile) {
     sources.push({ kind: j.kind, count: items.length, age: Math.round((Date.now() - ts) / 60e3), error: error || undefined });
     for (const it of items) {
       if (j.kind === 'immich') {
-        photos.push({ id: 'i' + it.id, src: '/img/i/' + it.id + '/' + (await sign(env.SIGNING_KEY, 'i:' + it.id)), date: it.date, from: 'immich' });
+        photos.push({ id: 'i' + it.id, src: '/img/i/' + profile.id + '/' + it.id + '/' + (await sign(env.SIGNING_KEY, 'i:' + profile.id + ':' + it.id)), date: it.date, from: 'immich' });
       } else {
         // =w..-h.. fits inside the box; -no hides the play badge on video posters.
         photos.push({ id: 'g' + it.id, src: it.url + '=w1600-h1600-no', date: it.date, from: 'google' });
