@@ -11,9 +11,9 @@ To set up a new frame, follow [FLASH-DAY.md](FLASH-DAY.md).
 ## What a frame shows
 
 - Photos from Ruskin's Immich albums, plus the recipient's own Google Photos albums. Shuffled,
-  defaulting to 60 seconds each. Swipe left/right, tap the left third / right two-thirds, or
-  use arrow keys / space to step backward or forward through photos (multi-touch is ignored so
-  the kiosk's two-finger hold still opens settings). Newly added photos go to the front of the
+  defaulting to 60 seconds each. Swipe left/right, tap the left 35% / right 65%, or use arrow
+  keys / space to step backward or forward through photos (multi-touch is ignored so the
+  kiosk's two-finger hold still opens settings). Newly added photos go to the front of the
   queue on the next refresh (up to ~60 min for Immich, ~90 min for Google because of polling
   plus stale-while-revalidate caching).
 - A clock, the date and the local weather along the bottom (Open-Meteo, no key).

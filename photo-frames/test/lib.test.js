@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Playlist, Sequencer, captionFor, classifyGesture, inNight, storagePrefix } from '../src/lib.js';
+import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, shouldClearPreload, storagePrefix } from '../src/lib.js';
 import { sign, verify } from '../worker/util.js';
 
 const photos = (ids) => ids.map((id) => ({ id }));
@@ -45,19 +45,23 @@ describe('Playlist', () => {
     expect(p.prev().id).toBe(first.id);
     expect(p.next().id).toBe(third.id);
   });
-  it('handles peek/commit without mutating on skipped/uncommitted loads, caps history, and prioritises fresh photos', () => {
+  it('handles peek/commit by id across concurrent updates, skips failed batches without stalling, and caps history', () => {
     const p = new Playlist(() => 0, 3);
     p.update(photos(['a', 'b', 'c', 'd']));
     const a = p.next();
     const b = p.next();
-    // Peek ahead without committing leaves cursor/history untouched.
-    const cand0 = p.peekNext(0);
-    const cand1 = p.peekNext(1);
-    expect(cand0.id).not.toBe(cand1.id);
-    expect(p.current().id).toBe(b.id);
-    // Committing skip=1 records only cand1 (skipping failed cand0).
-    expect(p.commitNext(1).id).toBe(cand1.id);
-    expect(p.history.map((id) => id)).toEqual([a.id, b.id, cand1.id]);
+    // Peek a candidate, then a refresh prepends a fresh photo before load completes.
+    const cand = p.peekNext(0);
+    p.update(photos(['a', 'b', 'c', 'd', 'fresh']));
+    // Committing by id records the loaded photo and keeps 'fresh' at the front of queue.
+    expect(p.commitId(cand.id, 'next')).toBe(true);
+    expect(p.history).toEqual([a.id, b.id, cand.id]);
+    expect(p.peekNext(0).id).toBe('fresh');
+    // Removing a peeked candidate before commit returns false without polluting history.
+    const gone = p.peekNext(0);
+    p.update(photos(['a', 'b', 'c', 'd']));
+    expect(p.commitId(gone.id, 'next')).toBe(false);
+    expect(p.history).toEqual([a.id, b.id, cand.id]);
     // Adding one more trims history to maxHistory=3.
     const fourth = p.next();
     expect(p.history.length).toBe(3);
@@ -65,8 +69,35 @@ describe('Playlist', () => {
     // Step back, then add a fresh photo: fresh takes priority over stale forward history.
     p.prev();
     p.prev();
-    p.update(photos(['a', 'b', 'c', 'd', 'fresh']));
-    expect(p.next().id).toBe('fresh');
+    p.update(photos(['a', 'b', 'c', 'd', 'newest']));
+    expect(p.next().id).toBe('newest');
+  });
+  it('advances past 6 consecutive broken images onto the 7th healthy image without recording failures', () => {
+    const p = new Playlist(() => 0);
+    const ids = ['bad1', 'bad2', 'bad3', 'bad4', 'bad5', 'bad6', 'good'];
+    p.update(photos(ids));
+    // Reorder queue deterministically so 6 broken items sit before 'good'.
+    p.queue = ids.slice();
+    for (let i = 0; i < 6; i++) {
+      const cand = p.peekNext(0);
+      expect(cand.id).toBe(ids[i]);
+      p.skipFailed(cand.id, 'next');
+    }
+    const nextCand = p.peekNext(0);
+    expect(nextCand.id).toBe('good');
+    expect(p.commitId(nextCand.id, 'next')).toBe(true);
+    expect(p.history).toEqual(['good']);
+  });
+  it('checks preload clearing by promise identity, night wake reconciliation, and fixed 25s card hold', () => {
+    const p1 = Promise.resolve();
+    const p2 = Promise.resolve();
+    expect(shouldClearPreload({ src: '/a', promise: p2 }, p1)).toBe(false);
+    expect(shouldClearPreload({ src: '/a', promise: p2 }, p2)).toBe(true);
+    expect(CARD_HOLD_MS).toBe(25000);
+    const n = { from: '22:30', to: '06:30' };
+    expect(isNightAsleep('23:00', n, 1000, 5000)).toBe(false);
+    expect(isNightAsleep('23:00', n, 5000, 5000)).toBe(true);
+    expect(isNightAsleep('12:00', n, 5000, 1000)).toBe(false);
   });
   it('keeps cursor valid when removing an item before cursor or at index 0, and matches peek across reshuffle', () => {
     const p = new Playlist(() => 0);

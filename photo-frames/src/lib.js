@@ -80,26 +80,47 @@ export class Playlist {
     return this.byId.get(this.queue[qIdx]) || null;
   }
 
-  commitNext(skip = 0) {
-    if (!this.byId.size) return null;
-    const redo = this.history.length - 1 - this.cursor;
-    if (skip < redo) {
-      this.cursor = this.cursor + 1 + skip;
-      this.detached = false;
-      return this.byId.get(this.history[this.cursor]) || null;
+  // Record a photo by id only after it actually loads (safe across playlist refreshes during load).
+  commitId(id, dir = 'next') {
+    if (!this.byId.has(id)) return false;
+    if (dir === 'prev') {
+      const start = this.detached ? this.cursor : this.cursor - 1;
+      for (let i = start; i >= 0; i--) {
+        if (this.history[i] === id) {
+          this.cursor = i;
+          this.detached = false;
+          return true;
+        }
+      }
+      return false;
     }
-    const qIdx = skip - redo;
-    this._ensureQueue(qIdx + 1);
-    if (qIdx > 0) this.queue.splice(0, qIdx);
-    const id = this.queue.shift();
-    const p = this.byId.get(id);
-    if (!p) return null;
+    const nextIdx = this.cursor + 1;
+    if (nextIdx < this.history.length && this.history[nextIdx] === id) {
+      this.cursor = nextIdx;
+      this.detached = false;
+      return true;
+    }
+    const qIdx = this.queue.indexOf(id);
+    if (qIdx >= 0) this.queue.splice(qIdx, 1);
     this.history.length = Math.max(0, this.cursor + 1);
     this.history.push(id);
     if (this.history.length > this.maxHistory) this.history.shift();
     this.cursor = this.history.length - 1;
     this.detached = false;
-    return p;
+    return true;
+  }
+
+  // Drop a broken candidate from the current forward queue / redo tail without adding it to history,
+  // so 6 consecutive broken images never stall subsequent retries forever.
+  skipFailed(id, dir = 'next') {
+    if (dir !== 'next') return;
+    const nextIdx = this.cursor + 1;
+    if (nextIdx < this.history.length && this.history[nextIdx] === id) {
+      this.history.splice(nextIdx, 1);
+      return;
+    }
+    const qIdx = this.queue.indexOf(id);
+    if (qIdx >= 0) this.queue.splice(qIdx, 1);
   }
 
   peekPrev(skip = 0) {
@@ -108,17 +129,25 @@ export class Playlist {
     return this.byId.get(this.history[idx]) || null;
   }
 
-  commitPrev(skip = 0) {
-    const idx = (this.detached ? this.cursor : this.cursor - 1) - skip;
-    if (idx < 0 || idx >= this.history.length) return null;
-    this.cursor = idx;
-    this.detached = false;
-    return this.byId.get(this.history[idx]) || null;
+  next() {
+    const p = this.peekNext(0);
+    return p && this.commitId(p.id, 'next') ? p : null;
   }
-
-  next() { return this.commitNext(0); }
-  prev() { return this.commitPrev(0); }
+  prev() {
+    const p = this.peekPrev(0);
+    return p && this.commitId(p.id, 'prev') ? p : null;
+  }
   peek() { return this.peekNext(0); }
+}
+
+export const CARD_HOLD_MS = 25000;
+
+export function shouldClearPreload(preloaded, promise) {
+  return !!(preloaded && preloaded.promise === promise);
+}
+
+export function isNightAsleep(hhmm, night, nowMs, wakeUntilMs) {
+  return inNight(hhmm, night) && nowMs >= wakeUntilMs;
 }
 
 // Classify a touch or mouse gesture into 'next', 'prev', or null.

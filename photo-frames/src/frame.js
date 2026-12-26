@@ -2,7 +2,7 @@
 // frame's photos with a clock and weather along the bottom, a discreet corner quote every
 // few photos, and NBA or calendar cards when enabled. Everything it fetches is kept in
 // localStorage, so it starts from the last good data when an API is slow or down.
-import { Playlist, Sequencer, captionFor, classifyGesture, inNight, storagePrefix, wmoIcon } from './lib.js';
+import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, shouldClearPreload, storagePrefix, wmoIcon } from './lib.js';
 
 const BUILD = __BUILD_ID__;
 const KEY = new URLSearchParams(location.search).get('k') || '';
@@ -157,8 +157,7 @@ function tick() {
   $('#clock').innerHTML = clockText(d);
   $('#night-clock').innerHTML = clockText(d);
   $('#date').textContent = fmt(d, { weekday: 'long', day: 'numeric', month: 'long' });
-  const asleep = inNight(hhmm(d), state.profile.night) && Date.now() >= nightWakeUntil;
-  document.body.classList.toggle('night', asleep);
+  document.body.classList.toggle('night', isNightAsleep(hhmm(d), state.profile.night, Date.now(), nightWakeUntil));
 }
 
 // ---------------------------------------------------------------- weather
@@ -271,7 +270,7 @@ function preloadNext() {
   if (!upcoming || (preloaded && preloaded.src === upcoming.src)) return;
   const src = upcoming.src;
   const promise = loadImage(src);
-  promise.catch(() => { if (preloaded && preloaded.promise === promise) preloaded = null; });
+  promise.catch(() => { if (shouldClearPreload(preloaded, promise)) preloaded = null; });
   preloaded = { src, promise };
 }
 
@@ -304,18 +303,20 @@ async function fetchPhoto(step, myGen) {
     try {
       const img = await loadImageCached(cur.src);
       if (myGen !== gen || state.revoked) return null;
-      return { p: cur, img, commit: () => {} };
+      return { p: cur, img, commit: () => playlist.current()?.id === cur.id };
     } catch { return null; }
   }
   for (let tries = 0; tries < 6; tries++) {
-    const p = step === 'prev' ? playlist.peekPrev(tries) : playlist.peekNext(tries);
+    // Forward failures are skipped from queue immediately, so peekNext(0) always walks forward.
+    const p = step === 'prev' ? playlist.peekPrev(tries) : playlist.peekNext(0);
     if (!p) return null;
     try {
       const img = await loadImageCached(p.src);
       if (myGen !== gen || state.revoked) return null;
-      return { p, img, commit: () => (step === 'prev' ? playlist.commitPrev(tries) : playlist.commitNext(tries)) };
+      return { p, img, commit: () => playlist.commitId(p.id, step) };
     } catch (e) {
       if (myGen !== gen || state.revoked) return null;
+      playlist.skipFailed(p.id, step);
       if (tries === 5) problem('images failing: ' + e.message);
     }
   }
@@ -337,7 +338,7 @@ async function show(manual = null) {
     if (!html || !lastImg) return show();
     paint(back, lastImg, html, 'card');
     onCard = true;
-    hold = 25000;
+    hold = CARD_HOLD_MS;
   } else {
     const step = manual || 'next';
     const got = await fetchPhoto(step, myGen);
@@ -347,7 +348,11 @@ async function show(manual = null) {
       timer = setTimeout(() => show(), manual === 'prev' ? hold : 30e3);
       return;
     }
-    got.commit();
+    if (!got.commit()) {
+      // Playlist changed and removed this candidate while it was loading; retry cleanly.
+      timer = setTimeout(() => show(manual === 'current' ? 'next' : manual), 0);
+      return;
+    }
     const qHtml = kind === 'quote' ? quoteCard() : null;
     lastImg = got.img;
     onCard = false;
@@ -386,7 +391,7 @@ function navigate(dir) {
     return;
   }
   if (inNightWindow) nightWakeUntil = Date.now() + 120e3;
-  const step = dir === 'prev' && onCard ? (playlist.current() ? 'current' : 'prev') : dir;
+  const step = dir === 'prev' && onCard ? (playlist.current() ? 'current' : playlist.canPrev() ? 'prev' : 'next') : dir;
   if (step === 'prev' && !playlist.canPrev()) return;
   flashNav(dir);
   gen++;
