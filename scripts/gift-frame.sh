@@ -55,7 +55,10 @@ ok() { printf '   ok: %s\n' "$*"; }
 die() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
 pause() {
   printf '\n>> %s\n' "$*"
-  if [ "${GIFT_NONINTERACTIVE:-0}" = 1 ]; then echo "   (stopped for manual step; re-run this step once done)"; exit 42; fi
+  if [ "${GIFT_NONINTERACTIVE:-0}" = 1 ]; then
+    if [ "${GIFT_ACK:-0}" = 1 ]; then echo "   (acknowledged via GIFT_ACK=1)"; return 0; fi
+    echo "   (stopped for manual step; complete it, then re-run — pass GIFT_ACK=1 for pre-step confirmations)"; exit 42
+  fi
   printf '   Press Enter when done (Ctrl-C to stop). '; read -r _
 }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -161,21 +164,31 @@ step_backup() {
   [ "$want" = 1073741824 ] || echo "   note: system is $want bytes, not the tested 1073741824"
   echo "   reading $((want / 1048576)) MiB over USB, twice (about 10-15 minutes)"
   # Dim the screen and turn Wi-Fi off while dd runs so a laptop USB port doesn't brown out.
-  local bright; bright=$(sh_ settings get system screen_brightness)
-  sh_ 'svc wifi disable; settings put system screen_brightness 10' >/dev/null
+  # Persist the original values so a retry after an interrupted read still restores them.
+  if [ ! -f "$BACKUP/orig-brightness" ]; then
+    local b; b=$(sh_ settings get system screen_brightness)
+    [[ $b =~ ^[0-9]+$ ]] && printf '%s\n' "$b" > "$BACKUP/orig-brightness"
+  fi
+  local wifi_was; wifi_was=$(sh_ settings get global wifi_on)
   restore_power() {
-    sh_ 'svc wifi enable' >/dev/null || true
-    [[ $bright =~ ^[0-9]+$ ]] && sh_ "settings put system screen_brightness $bright" >/dev/null || true
+    [ "${wifi_was:-0}" = 1 ] && sh_ 'svc wifi enable' >/dev/null || true
+    if [ -f "$BACKUP/orig-brightness" ]; then
+      local ob; ob=$(cat "$BACKUP/orig-brightness")
+      [[ $ob =~ ^[0-9]+$ ]] && sh_ "settings put system screen_brightness $ob" >/dev/null && rm -f "$BACKUP/orig-brightness" || true
+    fi
   }
+  trap restore_power EXIT INT TERM
+  sh_ 'svc wifi disable; settings put system screen_brightness 10' >/dev/null
   adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' > "$BACKUP/system.img.partial"
-  [ "$(wc -c < "$BACKUP/system.img.partial" | tr -d ' ')" = "$want" ] || { restore_power; die "system.img is the wrong size; re-run"; }
-  adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' | cmp -s - "$BACKUP/system.img.partial" || { restore_power; die "second read differs; re-run"; }
+  [ "$(wc -c < "$BACKUP/system.img.partial" | tr -d ' ')" = "$want" ] || die "system.img is the wrong size; re-run"
+  adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' | cmp -s - "$BACKUP/system.img.partial" || die "second read differs; re-run"
   mv "$BACKUP/system.img.partial" "$BACKUP/system.img"
   adb_ exec-out 'toybox tar -C /system/app -cf - webview 2>/dev/null' > "$BACKUP/stock-webview.tar.partial"
-  tar -tf "$BACKUP/stock-webview.tar.partial" > "$BACKUP/stock-webview.list" 2>/dev/null || { restore_power; die "stock WebView tar is incomplete; re-run"; }
-  grep -q 'webview/webview.apk$' "$BACKUP/stock-webview.list" || { restore_power; die "stock WebView tar has no webview.apk"; }
+  tar -tf "$BACKUP/stock-webview.tar.partial" > "$BACKUP/stock-webview.list" 2>/dev/null || die "stock WebView tar is incomplete; re-run"
+  grep -q 'webview/webview.apk$' "$BACKUP/stock-webview.list" || die "stock WebView tar has no webview.apk"
   mv "$BACKUP/stock-webview.tar.partial" "$BACKUP/stock-webview.tar"
   restore_power
+  trap - EXIT INT TERM
   (cd "$BACKUP" && shasum -a 256 system.img stock-webview.tar > SHA256SUMS)
   ok "backup in backups/$ID (gitignored; keep it until the frame has run for a week)"
 }
