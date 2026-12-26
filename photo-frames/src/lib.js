@@ -129,6 +129,15 @@ export class Playlist {
     return this.byId.get(this.history[idx]) || null;
   }
 
+  peekPrevExcluding(tried) {
+    const start = this.detached ? this.cursor : this.cursor - 1;
+    for (let i = start; i >= 0; i--) {
+      const id = this.history[i];
+      if (!tried.has(id)) return this.byId.get(id) || null;
+    }
+    return null;
+  }
+
   next() {
     const p = this.peekNext(0);
     return p && this.commitId(p.id, 'next') ? p : null;
@@ -138,6 +147,13 @@ export class Playlist {
     return p && this.commitId(p.id, 'prev') ? p : null;
   }
   peek() { return this.peekNext(0); }
+}
+
+export function resolveNavStep(dir, onCard, playlist) {
+  if (dir === 'prev' && onCard) {
+    return playlist.current() ? 'current' : playlist.canPrev() ? 'prev' : 'next';
+  }
+  return dir;
 }
 
 export const CARD_HOLD_MS = 25000;

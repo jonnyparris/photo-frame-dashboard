@@ -2,7 +2,7 @@
 // frame's photos with a clock and weather along the bottom, a discreet corner quote every
 // few photos, and NBA or calendar cards when enabled. Everything it fetches is kept in
 // localStorage, so it starts from the last good data when an API is slow or down.
-import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, shouldClearPreload, storagePrefix, wmoIcon } from './lib.js';
+import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, resolveNavStep, shouldClearPreload, storagePrefix, wmoIcon } from './lib.js';
 
 const BUILD = __BUILD_ID__;
 const KEY = new URLSearchParams(location.search).get('k') || '';
@@ -296,27 +296,43 @@ function paint(layer, img, cardHtml, mode) {
   layer.querySelector('.card').innerHTML = cardHtml || '';
 }
 
-async function fetchPhoto(step, myGen) {
-  if (step === 'current') {
-    const cur = playlist.current();
-    if (!cur) return null;
-    try {
-      const img = await loadImageCached(cur.src);
-      if (myGen !== gen || state.revoked) return null;
-      return { p: cur, img, commit: () => playlist.current()?.id === cur.id };
-    } catch { return null; }
-  }
+async function fetchPhoto(initialStep, myGen, fromCard = false) {
+  let step = initialStep;
+  const triedPrev = new Set();
   for (let tries = 0; tries < 6; tries++) {
-    // Forward failures are skipped from queue immediately, so peekNext(0) always walks forward.
-    const p = step === 'prev' ? playlist.peekPrev(tries) : playlist.peekNext(0);
+    let p = null;
+    if (step === 'current') {
+      p = playlist.current();
+      if (!p) {
+        step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
+        if (step === 'current') return null;
+        p = step === 'prev' ? playlist.peekPrevExcluding(triedPrev) : playlist.peekNext(0);
+      }
+    } else if (step === 'prev') {
+      p = playlist.peekPrevExcluding(triedPrev);
+      if (!p && fromCard) {
+        step = 'next';
+        p = playlist.peekNext(0);
+      }
+    } else {
+      p = playlist.peekNext(0);
+    }
     if (!p) return null;
     try {
       const img = await loadImageCached(p.src);
       if (myGen !== gen || state.revoked) return null;
-      return { p, img, commit: () => playlist.commitId(p.id, step) };
+      if (step === 'current') {
+        if (playlist.current()?.id === p.id) return { p, img };
+        step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
+        continue;
+      }
+      if (playlist.commitId(p.id, step)) return { p, img };
+      if (step === 'prev' && fromCard && !playlist.canPrev()) step = 'next';
     } catch (e) {
       if (myGen !== gen || state.revoked) return null;
-      playlist.skipFailed(p.id, step);
+      if (step === 'prev') triedPrev.add(p.id);
+      else if (step === 'next') playlist.skipFailed(p.id, 'next');
+      else step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
       if (tries === 5) problem('images failing: ' + e.message);
     }
   }
@@ -341,16 +357,11 @@ async function show(manual = null) {
     hold = CARD_HOLD_MS;
   } else {
     const step = manual || 'next';
-    const got = await fetchPhoto(step, myGen);
+    const got = await fetchPhoto(step, myGen, onCard && manual != null);
     if (myGen !== gen || state.revoked) return;
     if (!got) {
       // At the start of history on 'prev', keep the current photo and resume normal timing.
       timer = setTimeout(() => show(), manual === 'prev' ? hold : 30e3);
-      return;
-    }
-    if (!got.commit()) {
-      // Playlist changed and removed this candidate while it was loading; retry cleanly.
-      timer = setTimeout(() => show(manual === 'current' ? 'next' : manual), 0);
       return;
     }
     const qHtml = kind === 'quote' ? quoteCard() : null;
@@ -391,7 +402,7 @@ function navigate(dir) {
     return;
   }
   if (inNightWindow) nightWakeUntil = Date.now() + 120e3;
-  const step = dir === 'prev' && onCard ? (playlist.current() ? 'current' : playlist.canPrev() ? 'prev' : 'next') : dir;
+  const step = resolveNavStep(dir, onCard, playlist);
   if (step === 'prev' && !playlist.canPrev()) return;
   flashNav(dir);
   gen++;

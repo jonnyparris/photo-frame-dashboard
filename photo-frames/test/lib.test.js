@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, shouldClearPreload, storagePrefix } from '../src/lib.js';
+import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, resolveNavStep, shouldClearPreload, storagePrefix } from '../src/lib.js';
 import { sign, verify } from '../worker/util.js';
 
 const photos = (ids) => ids.map((id) => ({ id }));
@@ -87,6 +87,28 @@ describe('Playlist', () => {
     expect(nextCand.id).toBe('good');
     expect(p.commitId(nextCand.id, 'next')).toBe(true);
     expect(p.history).toEqual(['good']);
+  });
+  it('finds surviving predecessor via peekPrevExcluding after mid-retry removal and resolves card Back fallback', () => {
+    const p = new Playlist(() => 0);
+    p.update(photos(['a', 'b', 'c']));
+    const a = p.next();
+    const b = p.next();
+    const c = p.next();
+    const tried = new Set();
+    const cand1 = p.peekPrevExcluding(tried);
+    expect(cand1.id).toBe(b.id);
+    // Simulate B failing and also being removed before the next retry.
+    tried.add(b.id);
+    p.update(photos([a.id, c.id]));
+    expect(p.peekPrevExcluding(tried).id).toBe(a.id);
+
+    // Card Back fallback: intact current -> 'current'; detached with predecessor -> 'prev'; detached without -> 'next'.
+    expect(resolveNavStep('prev', true, p)).toBe('current');
+    p.update(photos([a.id])); // removes current (c), leaves predecessor (a)
+    expect(resolveNavStep('prev', true, p)).toBe('prev');
+    p.update(photos(['d'])); // removes predecessor too
+    expect(resolveNavStep('prev', true, p)).toBe('next');
+    expect(resolveNavStep('next', true, p)).toBe('next');
   });
   it('checks preload clearing by promise identity, night wake reconciliation, and fixed 25s card hold', () => {
     const p1 = Promise.resolve();
