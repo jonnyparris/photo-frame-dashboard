@@ -22,6 +22,7 @@ export class Playlist {
     this.known = null;
     this.history = [];
     this.cursor = -1;
+    this.detached = false;
   }
 
   update(photos) {
@@ -33,6 +34,8 @@ export class Playlist {
     if (!this.known) this.queue = shuffle([...next.keys()], this.rand);
     this.known = new Set(next.keys());
 
+    const curId = this.cursor >= 0 && !this.detached ? this.history[this.cursor] : null;
+    const curRemoved = curId != null && !next.has(curId);
     let removedAtOrBefore = 0;
     const kept = [];
     for (let i = 0; i < this.history.length; i++) {
@@ -41,51 +44,81 @@ export class Playlist {
     }
     this.history = kept;
     this.cursor = Math.min(this.history.length - 1, this.cursor - removedAtOrBefore);
+    if (curRemoved) this.detached = true;
+    if (!this.history.length) this.detached = false;
+    // Newly added photos should appear next instead of waiting behind stale forward history.
+    if (fresh.length && this.cursor < this.history.length - 1) {
+      this.history.length = Math.max(0, this.cursor + 1);
+    }
   }
 
   get size() { return this.byId.size; }
 
   current() {
-    return this.cursor >= 0 && this.cursor < this.history.length ? this.byId.get(this.history[this.cursor]) || null : null;
-  }
-
-  _ensureQueue() {
-    if (this.queue.length || !this.byId.size) return;
-    this.queue = shuffle([...this.byId.keys()], this.rand);
-    const curId = this.history[this.cursor];
-    if (this.queue.length > 1 && this.queue[0] === curId) {
-      this.queue.push(this.queue.shift());
-    }
-  }
-
-  next() {
-    if (!this.byId.size) return null;
-    if (this.cursor < this.history.length - 1) {
-      this.cursor++;
-      return this.byId.get(this.history[this.cursor]) || this.next();
-    }
-    this._ensureQueue();
-    const id = this.queue.shift();
-    const p = this.byId.get(id);
-    if (!p) return this.next();
-    this.history.push(id);
-    if (this.history.length > this.maxHistory) this.history.shift();
-    this.cursor = this.history.length - 1;
-    return p;
-  }
-
-  prev() {
-    if (this.cursor <= 0) return null;
-    this.cursor--;
+    if (this.detached || this.cursor < 0 || this.cursor >= this.history.length) return null;
     return this.byId.get(this.history[this.cursor]) || null;
   }
 
-  peek() {
-    if (!this.byId.size) return null;
-    if (this.cursor < this.history.length - 1) return this.byId.get(this.history[this.cursor + 1]) || null;
-    this._ensureQueue();
-    return this.byId.get(this.queue[0]) || null;
+  canPrev() { return this.detached ? this.cursor >= 0 : this.cursor > 0; }
+
+  _ensureQueue(minLen = 1) {
+    if (!this.byId.size) return;
+    while (this.queue.length < minLen) {
+      const round = shuffle([...this.byId.keys()], this.rand);
+      const prevId = this.queue.length ? this.queue[this.queue.length - 1] : this.history[this.cursor];
+      if (round.length > 1 && round[0] === prevId) round.push(round.shift());
+      this.queue.push(...round);
+    }
   }
+
+  peekNext(skip = 0) {
+    if (!this.byId.size) return null;
+    const redo = this.history.length - 1 - this.cursor;
+    if (skip < redo) return this.byId.get(this.history[this.cursor + 1 + skip]) || null;
+    const qIdx = skip - redo;
+    this._ensureQueue(qIdx + 1);
+    return this.byId.get(this.queue[qIdx]) || null;
+  }
+
+  commitNext(skip = 0) {
+    if (!this.byId.size) return null;
+    const redo = this.history.length - 1 - this.cursor;
+    if (skip < redo) {
+      this.cursor = this.cursor + 1 + skip;
+      this.detached = false;
+      return this.byId.get(this.history[this.cursor]) || null;
+    }
+    const qIdx = skip - redo;
+    this._ensureQueue(qIdx + 1);
+    if (qIdx > 0) this.queue.splice(0, qIdx);
+    const id = this.queue.shift();
+    const p = this.byId.get(id);
+    if (!p) return null;
+    this.history.length = Math.max(0, this.cursor + 1);
+    this.history.push(id);
+    if (this.history.length > this.maxHistory) this.history.shift();
+    this.cursor = this.history.length - 1;
+    this.detached = false;
+    return p;
+  }
+
+  peekPrev(skip = 0) {
+    const idx = (this.detached ? this.cursor : this.cursor - 1) - skip;
+    if (idx < 0 || idx >= this.history.length) return null;
+    return this.byId.get(this.history[idx]) || null;
+  }
+
+  commitPrev(skip = 0) {
+    const idx = (this.detached ? this.cursor : this.cursor - 1) - skip;
+    if (idx < 0 || idx >= this.history.length) return null;
+    this.cursor = idx;
+    this.detached = false;
+    return this.byId.get(this.history[idx]) || null;
+  }
+
+  next() { return this.commitNext(0); }
+  prev() { return this.commitPrev(0); }
+  peek() { return this.peekNext(0); }
 }
 
 // Classify a touch or mouse gesture into 'next', 'prev', or null.

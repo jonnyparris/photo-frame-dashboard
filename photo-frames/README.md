@@ -10,19 +10,23 @@ To set up a new frame, follow [FLASH-DAY.md](FLASH-DAY.md).
 
 ## What a frame shows
 
-- Photos from Ruskin's Immich albums, plus the recipient's own Google Photos albums. Shuffled.
-  Newly added photos go to the front of the queue on the next refresh (up to ~60 min for
-  Immich, ~90 min for Google because of polling plus stale-while-revalidate caching).
+- Photos from Ruskin's Immich albums, plus the recipient's own Google Photos albums. Shuffled,
+  defaulting to 60 seconds each. Swipe left/right, tap the left third / right two-thirds, or
+  use arrow keys / space to step backward or forward through photos (multi-touch is ignored so
+  the kiosk's two-finger hold still opens settings). Newly added photos go to the front of the
+  queue on the next refresh (up to ~60 min for Immich, ~90 min for Google because of polling
+  plus stale-while-revalidate caching).
 - A clock, the date and the local weather along the bottom (Open-Meteo, no key).
-- A card every few photos:
-  - **quote**: one quote a day. `serenity` and `family` (calm.json) take turns by day. `bible`
-    is KJV verses chosen for a Seventh-day Adventist reader. With `"sabbath": true`, a Sabbath
-    verse and "Happy Sabbath" replace it from Friday sunset to Saturday sunset (sunset comes
-    from the weather data).
-  - **nba**: the next game for `nba.team` (an ESPN abbreviation like `BOS`, or `null` for all
-    games), tonight's games in UK time, and last night's results.
-  - **calendar**: the next 14 days from ICS links in `calendars` (e.g. a school calendar).
-- A black screen with a dim clock during `night` hours.
+- Every few photos:
+  - **quote**: one quote a day, shown discreetly in the top-right corner over the photo.
+    `serenity` and `family` (calm.json) take turns by day. `bible` is KJV verses chosen for a
+    Seventh-day Adventist reader. With `"sabbath": true`, a Sabbath verse and "Happy Sabbath"
+    replace it from Friday sunset to Saturday sunset (sunset comes from the weather data).
+  - **nba**: card with the next game for `nba.team` (an ESPN abbreviation like `BOS`, or `null`
+    for all games), tonight's games in UK time, and last night's results.
+  - **calendar**: card with the next 14 days from ICS links in `calendars` (e.g. a school
+    calendar).
+- A black screen with a dim clock during `night` hours (tap once to wake temporarily for 2 min).
 
 Each frame has a profile in `profiles/<id>.json` (gitignored; `*.example.json` show the
 shape). `worker/profile.js` lists every field and checks them on upload.

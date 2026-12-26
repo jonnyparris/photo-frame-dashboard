@@ -23,6 +23,7 @@ describe('Playlist', () => {
   it('supports stepping back and forward through history, peeking, and pruning removed items', () => {
     const p = new Playlist(() => 0);
     p.update(photos(['a', 'b', 'c']));
+    expect(p.canPrev()).toBe(false);
     expect(p.prev()).toBeNull();
     const first = p.next();
     const peeked = p.peek();
@@ -30,15 +31,65 @@ describe('Playlist', () => {
     expect(second.id).toBe(peeked.id);
     const third = p.next();
     expect(p.current().id).toBe(third.id);
+    expect(p.canPrev()).toBe(true);
     expect(p.prev().id).toBe(second.id);
     expect(p.prev().id).toBe(first.id);
+    expect(p.canPrev()).toBe(false);
     expect(p.prev()).toBeNull();
     expect(p.peek().id).toBe(second.id);
     expect(p.next().id).toBe(second.id);
-    // Remove the middle item while on it: cursor stays valid and next moves forward cleanly.
+    // Removing the displayed item detaches current() so Back lands on the previous surviving photo (first).
     p.update(photos([first.id, third.id]));
-    expect(p.current().id).toBe(first.id);
+    expect(p.current()).toBeNull();
+    expect(p.canPrev()).toBe(true);
+    expect(p.prev().id).toBe(first.id);
     expect(p.next().id).toBe(third.id);
+  });
+  it('handles peek/commit without mutating on skipped/uncommitted loads, caps history, and prioritises fresh photos', () => {
+    const p = new Playlist(() => 0, 3);
+    p.update(photos(['a', 'b', 'c', 'd']));
+    const a = p.next();
+    const b = p.next();
+    // Peek ahead without committing leaves cursor/history untouched.
+    const cand0 = p.peekNext(0);
+    const cand1 = p.peekNext(1);
+    expect(cand0.id).not.toBe(cand1.id);
+    expect(p.current().id).toBe(b.id);
+    // Committing skip=1 records only cand1 (skipping failed cand0).
+    expect(p.commitNext(1).id).toBe(cand1.id);
+    expect(p.history.map((id) => id)).toEqual([a.id, b.id, cand1.id]);
+    // Adding one more trims history to maxHistory=3.
+    const fourth = p.next();
+    expect(p.history.length).toBe(3);
+    expect(p.current().id).toBe(fourth.id);
+    // Step back, then add a fresh photo: fresh takes priority over stale forward history.
+    p.prev();
+    p.prev();
+    p.update(photos(['a', 'b', 'c', 'd', 'fresh']));
+    expect(p.next().id).toBe('fresh');
+  });
+  it('keeps cursor valid when removing an item before cursor or at index 0, and matches peek across reshuffle', () => {
+    const p = new Playlist(() => 0);
+    p.update(photos(['a', 'b', 'c']));
+    const first = p.next();
+    const second = p.next();
+    const third = p.next();
+    // Next peek forces a reshuffle and must match next().
+    const afterShuffle = p.peek();
+    expect(afterShuffle.id).not.toBe(third.id);
+    expect(p.next().id).toBe(afterShuffle.id);
+    // Remove an item before the cursor (not current): current stays intact.
+    const dropBefore = [first.id, second.id, third.id].find((id) => id !== afterShuffle.id);
+    const remaining = [first.id, second.id, third.id].filter((id) => id !== dropBefore);
+    p.update(photos(remaining));
+    expect(p.current().id).toBe(afterShuffle.id);
+    // Step back to index 0, then remove index 0 while on it.
+    while (p.canPrev()) p.prev();
+    const atZero = p.current().id;
+    const other = remaining.find((id) => id !== atZero);
+    p.update(photos([other]));
+    expect(p.current()).toBeNull();
+    expect(p.next().id).toBe(other);
   });
 });
 

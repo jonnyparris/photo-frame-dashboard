@@ -1,6 +1,6 @@
 // Photo frame page. Reads its key from ?k=, asks the Worker for the profile, then cycles the
-// frame's photos with a clock and weather along the bottom and, every few photos, a card:
-// the daily quote, NBA games or upcoming calendar events. Everything it fetches is kept in
+// frame's photos with a clock and weather along the bottom, a discreet corner quote every
+// few photos, and NBA or calendar cards when enabled. Everything it fetches is kept in
 // localStorage, so it starts from the last good data when an API is slow or down.
 import { Playlist, Sequencer, captionFor, classifyGesture, inNight, storagePrefix, wmoIcon } from './lib.js';
 
@@ -241,7 +241,7 @@ function calendarCard() {
   return '<div class="panel"><h2>Coming up</h2>' + rows + '</div>';
 }
 
-const CARDS = { quote: quoteCard, nba: nbaCard, calendar: calendarCard };
+const CARDS = { nba: nbaCard, calendar: calendarCard };
 
 // ---------------------------------------------------------------- slideshow
 const layers = [...document.querySelectorAll('.layer')];
@@ -271,7 +271,7 @@ function preloadNext() {
   if (!upcoming || (preloaded && preloaded.src === upcoming.src)) return;
   const src = upcoming.src;
   const promise = loadImage(src);
-  promise.catch(() => { if (preloaded && preloaded.src === src) preloaded = null; });
+  promise.catch(() => { if (preloaded && preloaded.promise === promise) preloaded = null; });
   preloaded = { src, promise };
 }
 
@@ -301,15 +301,19 @@ async function fetchPhoto(step, myGen) {
   if (step === 'current') {
     const cur = playlist.current();
     if (!cur) return null;
-    try { return { p: cur, img: await loadImageCached(cur.src) }; } catch { return null; }
+    try {
+      const img = await loadImageCached(cur.src);
+      if (myGen !== gen || state.revoked) return null;
+      return { p: cur, img, commit: () => {} };
+    } catch { return null; }
   }
   for (let tries = 0; tries < 6; tries++) {
-    const p = step === 'prev' ? playlist.prev() : playlist.next();
+    const p = step === 'prev' ? playlist.peekPrev(tries) : playlist.peekNext(tries);
     if (!p) return null;
     try {
       const img = await loadImageCached(p.src);
       if (myGen !== gen || state.revoked) return null;
-      return { p, img };
+      return { p, img, commit: () => (step === 'prev' ? playlist.commitPrev(tries) : playlist.commitNext(tries)) };
     } catch (e) {
       if (myGen !== gen || state.revoked) return null;
       if (tries === 5) problem('images failing: ' + e.message);
@@ -333,7 +337,7 @@ async function show(manual = null) {
     if (!html || !lastImg) return show();
     paint(back, lastImg, html, 'card');
     onCard = true;
-    hold = Math.min(hold, 25000);
+    hold = 25000;
   } else {
     const step = manual || 'next';
     const got = await fetchPhoto(step, myGen);
@@ -343,6 +347,7 @@ async function show(manual = null) {
       timer = setTimeout(() => show(), manual === 'prev' ? hold : 30e3);
       return;
     }
+    got.commit();
     const qHtml = kind === 'quote' ? quoteCard() : null;
     lastImg = got.img;
     onCard = false;
@@ -371,16 +376,18 @@ function flashNav(dir) {
 
 function navigate(dir) {
   if (state.revoked || !state.profile || !playlist.size) return;
+  tick();
+  const inNightWindow = inNight(hhmm(now()), state.profile.night);
   if (document.body.classList.contains('night')) {
     nightWakeUntil = Date.now() + 120e3;
     tick();
     gen++;
-    show(lastImg ? 'current' : 'next');
+    show(playlist.current() ? 'current' : 'next');
     return;
   }
-  if (nightWakeUntil > Date.now()) nightWakeUntil = Date.now() + 120e3;
-  const step = dir === 'prev' && onCard ? 'current' : dir;
-  if (step === 'prev' && playlist.cursor <= 0) return;
+  if (inNightWindow) nightWakeUntil = Date.now() + 120e3;
+  const step = dir === 'prev' && onCard ? (playlist.current() ? 'current' : 'prev') : dir;
+  if (step === 'prev' && !playlist.canPrev()) return;
   flashNav(dir);
   gen++;
   show(step);
