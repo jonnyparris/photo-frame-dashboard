@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, resolveNavStep, shouldClearPreload, storagePrefix } from '../src/lib.js';
+import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, loadNextPhoto, resolveNavStep, shouldClearPreload, storagePrefix } from '../src/lib.js';
 import { sign, verify } from '../worker/util.js';
 
 const photos = (ids) => ids.map((id) => ({ id }));
@@ -88,20 +88,24 @@ describe('Playlist', () => {
     expect(p.commitId(nextCand.id, 'next')).toBe(true);
     expect(p.history).toEqual(['good']);
   });
-  it('finds surviving predecessor via peekPrevExcluding after mid-retry removal and resolves card Back fallback', () => {
+  it('finds surviving predecessor via peekPrevExcluding before and after removal and resolves all nav steps', () => {
     const p = new Playlist(() => 0);
     p.update(photos(['a', 'b', 'c']));
     const a = p.next();
     const b = p.next();
     const c = p.next();
     const tried = new Set();
-    const cand1 = p.peekPrevExcluding(tried);
-    expect(cand1.id).toBe(b.id);
-    // Simulate B failing and also being removed before the next retry.
+    expect(p.peekPrevExcluding(tried).id).toBe(b.id);
+    // Excluding B returns A even while B is still in the playlist.
     tried.add(b.id);
+    expect(p.peekPrevExcluding(tried).id).toBe(a.id);
+    // And still returns A if B is also removed before retry.
     p.update(photos([a.id, c.id]));
     expect(p.peekPrevExcluding(tried).id).toBe(a.id);
 
+    // Off-card navigation returns dir directly.
+    expect(resolveNavStep('prev', false, p)).toBe('prev');
+    expect(resolveNavStep('next', false, p)).toBe('next');
     // Card Back fallback: intact current -> 'current'; detached with predecessor -> 'prev'; detached without -> 'next'.
     expect(resolveNavStep('prev', true, p)).toBe('current');
     p.update(photos([a.id])); // removes current (c), leaves predecessor (a)
@@ -109,6 +113,59 @@ describe('Playlist', () => {
     p.update(photos(['d'])); // removes predecessor too
     expect(resolveNavStep('prev', true, p)).toBe('next');
     expect(resolveNavStep('next', true, p)).toBe('next');
+  });
+  it('loadNextPhoto falls back from broken current to prev, separates invalidations from failures, and ignores stale loads', async () => {
+    const withSrc = (ids) => ids.map((id) => ({ id, src: '/' + id }));
+    // 1. Broken current on Card Back falls through to healthy predecessor without retrying current 6 times.
+    const p1 = new Playlist(() => 0);
+    p1.update(withSrc(['a', 'b']));
+    const first = p1.next();
+    const second = p1.next();
+    const seen1 = [];
+    const got1 = await loadNextPhoto({
+      playlist: p1, step: 'current', fromCard: true,
+      loadImage: async (src) => {
+        seen1.push(src);
+        if (src === second.src) throw new Error('broken');
+        return { src };
+      },
+    });
+    expect(seen1).toEqual([second.src, first.src]);
+    expect(got1.p.id).toBe(first.id);
+    expect(p1.current().id).toBe(first.id);
+
+    // 2. Five image failures + 1 mid-load removal invalidation still reaches the surviving photo in the same call.
+    const p2 = new Playlist(() => 0);
+    const ids2 = ['bad1', 'bad2', 'bad3', 'bad4', 'bad5', 'removed', 'good'];
+    p2.update(withSrc(ids2));
+    p2.queue = ids2.slice();
+    const got2 = await loadNextPhoto({
+      playlist: p2, step: 'next',
+      loadImage: async (src) => {
+        if (src.startsWith('/bad')) throw new Error('fail');
+        if (src === '/removed') {
+          p2.update(withSrc(['good']));
+          return { src };
+        }
+        return { src };
+      },
+    });
+    expect(got2.p.id).toBe('good');
+    expect(p2.history).toEqual(['good']);
+
+    // 3. Stale load resolves without mutating playlist cursor or history.
+    const p3 = new Playlist(() => 0);
+    p3.update(withSrc(['a', 'b']));
+    const cur3 = p3.next();
+    let stale = false;
+    const got3 = await loadNextPhoto({
+      playlist: p3, step: 'next',
+      loadImage: async (src) => { stale = true; return { src }; },
+      isStale: () => stale,
+    });
+    expect(got3).toBeNull();
+    expect(p3.current().id).toBe(cur3.id);
+    expect(p3.history).toEqual([cur3.id]);
   });
   it('checks preload clearing by promise identity, night wake reconciliation, and fixed 25s card hold', () => {
     const p1 = Promise.resolve();

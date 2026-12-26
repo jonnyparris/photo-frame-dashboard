@@ -2,7 +2,7 @@
 // frame's photos with a clock and weather along the bottom, a discreet corner quote every
 // few photos, and NBA or calendar cards when enabled. Everything it fetches is kept in
 // localStorage, so it starts from the last good data when an API is slow or down.
-import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, resolveNavStep, shouldClearPreload, storagePrefix, wmoIcon } from './lib.js';
+import { CARD_HOLD_MS, Playlist, Sequencer, captionFor, classifyGesture, inNight, isNightAsleep, loadNextPhoto, resolveNavStep, shouldClearPreload, storagePrefix, wmoIcon } from './lib.js';
 
 const BUILD = __BUILD_ID__;
 const KEY = new URLSearchParams(location.search).get('k') || '';
@@ -296,47 +296,15 @@ function paint(layer, img, cardHtml, mode) {
   layer.querySelector('.card').innerHTML = cardHtml || '';
 }
 
-async function fetchPhoto(initialStep, myGen, fromCard = false) {
-  let step = initialStep;
-  const triedPrev = new Set();
-  for (let tries = 0; tries < 6; tries++) {
-    let p = null;
-    if (step === 'current') {
-      p = playlist.current();
-      if (!p) {
-        step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
-        if (step === 'current') return null;
-        p = step === 'prev' ? playlist.peekPrevExcluding(triedPrev) : playlist.peekNext(0);
-      }
-    } else if (step === 'prev') {
-      p = playlist.peekPrevExcluding(triedPrev);
-      if (!p && fromCard) {
-        step = 'next';
-        p = playlist.peekNext(0);
-      }
-    } else {
-      p = playlist.peekNext(0);
-    }
-    if (!p) return null;
-    try {
-      const img = await loadImageCached(p.src);
-      if (myGen !== gen || state.revoked) return null;
-      if (step === 'current') {
-        if (playlist.current()?.id === p.id) return { p, img };
-        step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
-        continue;
-      }
-      if (playlist.commitId(p.id, step)) return { p, img };
-      if (step === 'prev' && fromCard && !playlist.canPrev()) step = 'next';
-    } catch (e) {
-      if (myGen !== gen || state.revoked) return null;
-      if (step === 'prev') triedPrev.add(p.id);
-      else if (step === 'next') playlist.skipFailed(p.id, 'next');
-      else step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
-      if (tries === 5) problem('images failing: ' + e.message);
-    }
-  }
-  return null;
+function fetchPhoto(initialStep, myGen, fromCard = false) {
+  return loadNextPhoto({
+    playlist,
+    step: initialStep,
+    fromCard,
+    loadImage: loadImageCached,
+    isStale: () => myGen !== gen || state.revoked,
+    onExhausted: (e) => problem('images failing: ' + e.message),
+  });
 }
 
 async function show(manual = null) {

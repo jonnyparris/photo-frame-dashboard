@@ -156,6 +156,57 @@ export function resolveNavStep(dir, onCard, playlist) {
   return dir;
 }
 
+// Pick and load a photo for `step` ('next' | 'prev' | 'current'), committing to `playlist`
+// only after the load resolves and `isStale()` is still false.
+export async function loadNextPhoto({ playlist, step: initialStep, fromCard = false, loadImage, isStale = () => false, onExhausted = () => {} }) {
+  let step = initialStep;
+  const triedPrev = new Set();
+  let failures = 0, invalidations = 0;
+  while (failures < 6 && invalidations < 6) {
+    let p = null;
+    if (step === 'current') {
+      p = playlist.current();
+      if (!p) {
+        step = fromCard && playlist.canPrev() ? 'prev' : 'next';
+        p = step === 'prev' ? playlist.peekPrevExcluding(triedPrev) : playlist.peekNext(0);
+      }
+    } else if (step === 'prev') {
+      p = playlist.peekPrevExcluding(triedPrev);
+      if (!p && fromCard) {
+        step = 'next';
+        p = playlist.peekNext(0);
+      }
+    } else {
+      p = playlist.peekNext(0);
+    }
+    if (!p) return null;
+    try {
+      const img = await loadImage(p.src);
+      if (isStale()) return null;
+      if (step === 'current') {
+        if (playlist.current()?.id === p.id) return { p, img };
+        invalidations++;
+        step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
+        continue;
+      }
+      if (playlist.commitId(p.id, step)) return { p, img };
+      invalidations++;
+      if (step === 'prev') {
+        triedPrev.add(p.id);
+        if (fromCard && !playlist.canPrev()) step = 'next';
+      }
+    } catch (e) {
+      if (isStale()) return null;
+      failures++;
+      if (step === 'prev') triedPrev.add(p.id);
+      else if (step === 'next') playlist.skipFailed(p.id, 'next');
+      else step = fromCard && playlist.canPrev() ? 'prev' : 'next';
+      if (failures === 6) onExhausted(e);
+    }
+  }
+  return null;
+}
+
 export const CARD_HOLD_MS = 25000;
 
 export function shouldClearPreload(preloaded, promise) {
