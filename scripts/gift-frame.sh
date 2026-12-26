@@ -53,11 +53,16 @@ run_() { sh_ "$1 && echo $2" | grep -q "^$2\$"; }        # on-frame change chain
 say() { printf '\n== %s\n' "$*"; }
 ok() { printf '   ok: %s\n' "$*"; }
 die() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
-pause() {
+pause() { # physical action required (power cycle, tap on screen): never auto-acknowledged
+  printf '\n>> %s\n' "$*"
+  if [ "${GIFT_NONINTERACTIVE:-0}" = 1 ]; then echo "   (stopped for manual step; complete it, then re-run)"; exit 42; fi
+  printf '   Press Enter when done (Ctrl-C to stop). '; read -r _
+}
+confirm() { # confirmation only: GIFT_ACK=1 acknowledges in noninteractive mode
   printf '\n>> %s\n' "$*"
   if [ "${GIFT_NONINTERACTIVE:-0}" = 1 ]; then
     if [ "${GIFT_ACK:-0}" = 1 ]; then echo "   (acknowledged via GIFT_ACK=1)"; return 0; fi
-    echo "   (stopped for manual step; complete it, then re-run — pass GIFT_ACK=1 for pre-step confirmations)"; exit 42
+    echo "   (stopped for confirmation; re-run with GIFT_ACK=1 to proceed)"; exit 42
   fi
   printf '   Press Enter when done (Ctrl-C to stop). '; read -r _
 }
@@ -104,7 +109,7 @@ step_check() {
 
 step_vendor() {
   say "vendor: close AiMOR's root shell, launcher, disable vendor apps"
-  pause "Confirm USB root ADB has already come back after a power cycle (start-here.md T8). Disabling AiMOR removes the other way in."
+  confirm "Confirm USB root ADB has already come back after a power cycle (start-here.md T8). Disabling AiMOR removes the other way in."
   # AiMOR runs an unencrypted root shell over TCP 7806. Block it for now (memory only), then disable.
   run_ 'iptables -C OUTPUT -p tcp --dport 7806 -j REJECT 2>/dev/null || iptables -I OUTPUT -p tcp --dport 7806 -j REJECT' DONE \
     || die "could not block TCP 7806"
@@ -164,21 +169,36 @@ step_backup() {
   [ "$want" = 1073741824 ] || echo "   note: system is $want bytes, not the tested 1073741824"
   echo "   reading $((want / 1048576)) MiB over USB, twice (about 10-15 minutes)"
   # Dim the screen and turn Wi-Fi off while dd runs so a laptop USB port doesn't brown out.
-  # Persist the original values so a retry after an interrupted read still restores them.
+  # Persist original values and verify readback before deleting the files so interrupted runs recover.
   if [ ! -f "$BACKUP/orig-brightness" ]; then
     local b; b=$(sh_ settings get system screen_brightness)
     [[ $b =~ ^[0-9]+$ ]] && printf '%s\n' "$b" > "$BACKUP/orig-brightness"
   fi
-  local wifi_was; wifi_was=$(sh_ settings get global wifi_on)
+  if [ ! -f "$BACKUP/orig-wifi" ]; then
+    local w; w=$(sh_ settings get global wifi_on)
+    [[ $w =~ ^[01]$ ]] && printf '%s\n' "$w" > "$BACKUP/orig-wifi"
+  fi
   restore_power() {
-    [ "${wifi_was:-0}" = 1 ] && sh_ 'svc wifi enable' >/dev/null || true
+    if [ -f "$BACKUP/orig-wifi" ]; then
+      local ow; ow=$(cat "$BACKUP/orig-wifi")
+      if [ "$ow" = 1 ]; then
+        sh_ 'svc wifi enable' >/dev/null || true
+        [ "$(sh_ settings get global wifi_on 2>/dev/null)" = 1 ] && rm -f "$BACKUP/orig-wifi" || true
+      else rm -f "$BACKUP/orig-wifi"; fi
+    fi
     if [ -f "$BACKUP/orig-brightness" ]; then
       local ob; ob=$(cat "$BACKUP/orig-brightness")
-      [[ $ob =~ ^[0-9]+$ ]] && sh_ "settings put system screen_brightness $ob" >/dev/null && rm -f "$BACKUP/orig-brightness" || true
+      if [[ $ob =~ ^[0-9]+$ ]]; then
+        sh_ "settings put system screen_brightness $ob" >/dev/null || true
+        [ "$(sh_ settings get system screen_brightness 2>/dev/null)" = "$ob" ] && rm -f "$BACKUP/orig-brightness" || true
+      fi
     fi
   }
-  trap restore_power EXIT INT TERM
-  sh_ 'svc wifi disable; settings put system screen_brightness 10' >/dev/null
+  trap restore_power EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  [ -f "$BACKUP/orig-wifi" ] && sh_ 'svc wifi disable' >/dev/null
+  [ -f "$BACKUP/orig-brightness" ] && sh_ 'settings put system screen_brightness 10' >/dev/null
   adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' > "$BACKUP/system.img.partial"
   [ "$(wc -c < "$BACKUP/system.img.partial" | tr -d ' ')" = "$want" ] || die "system.img is the wrong size; re-run"
   adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' | cmp -s - "$BACKUP/system.img.partial" || die "second read differs; re-run"
