@@ -116,11 +116,14 @@ describe('Playlist', () => {
   });
   it('loadNextPhoto falls back from broken current to prev, separates invalidations from failures, and ignores stale loads', async () => {
     const withSrc = (ids) => ids.map((id) => ({ id, src: '/' + id }));
-    // 1. Broken current on Card Back falls through to healthy predecessor without retrying current 6 times.
+    // 1. Broken current on Card Back falls through to healthy predecessor without retrying repeated broken id.
     const p1 = new Playlist(() => 0);
     p1.update(withSrc(['a', 'b']));
     const first = p1.next();
     const second = p1.next();
+    // Simulate a repeated broken current id in history ahead of `first`.
+    p1.history = [first.id, second.id, second.id];
+    p1.cursor = 2;
     const seen1 = [];
     const got1 = await loadNextPhoto({
       playlist: p1, step: 'current', fromCard: true,
@@ -134,7 +137,7 @@ describe('Playlist', () => {
     expect(got1.p.id).toBe(first.id);
     expect(p1.current().id).toBe(first.id);
 
-    // 2. Five image failures + 1 mid-load removal invalidation still reaches the surviving photo in the same call.
+    // 2. Five image failures + 1 mid-load removal that rejects (404) still reaches the surviving photo.
     const p2 = new Playlist(() => 0);
     const ids2 = ['bad1', 'bad2', 'bad3', 'bad4', 'bad5', 'removed', 'good'];
     p2.update(withSrc(ids2));
@@ -145,7 +148,7 @@ describe('Playlist', () => {
         if (src.startsWith('/bad')) throw new Error('fail');
         if (src === '/removed') {
           p2.update(withSrc(['good']));
-          return { src };
+          throw new Error('404');
         }
         return { src };
       },
@@ -153,19 +156,31 @@ describe('Playlist', () => {
     expect(got2.p.id).toBe('good');
     expect(p2.history).toEqual(['good']);
 
-    // 3. Stale load resolves without mutating playlist cursor or history.
+    // 3. Stale resolve and stale reject both leave playlist untouched and do not call onExhausted.
     const p3 = new Playlist(() => 0);
     p3.update(withSrc(['a', 'b']));
     const cur3 = p3.next();
-    let stale = false;
+    const queueBefore = p3.queue.slice();
+    let stale = false, exhausted = false;
     const got3 = await loadNextPhoto({
       playlist: p3, step: 'next',
       loadImage: async (src) => { stale = true; return { src }; },
       isStale: () => stale,
+      onExhausted: () => { exhausted = true; },
     });
     expect(got3).toBeNull();
+    stale = false;
+    const got4 = await loadNextPhoto({
+      playlist: p3, step: 'next',
+      loadImage: async () => { stale = true; throw new Error('boom'); },
+      isStale: () => stale,
+      onExhausted: () => { exhausted = true; },
+    });
+    expect(got4).toBeNull();
+    expect(exhausted).toBe(false);
     expect(p3.current().id).toBe(cur3.id);
     expect(p3.history).toEqual([cur3.id]);
+    expect(p3.queue).toEqual(queueBefore);
   });
   it('checks preload clearing by promise identity, night wake reconciliation, and fixed 25s card hold', () => {
     const p1 = Promise.resolve();

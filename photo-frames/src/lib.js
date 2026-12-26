@@ -197,10 +197,22 @@ export async function loadNextPhoto({ playlist, step: initialStep, fromCard = fa
       }
     } catch (e) {
       if (isStale()) return null;
+      if (!playlist.byId.has(p.id)) {
+        invalidations++;
+        if (step === 'current') step = fromCard ? resolveNavStep('prev', true, playlist) : 'next';
+        else if (step === 'prev') {
+          triedPrev.add(p.id);
+          if (fromCard && !playlist.canPrev()) step = 'next';
+        }
+        continue;
+      }
       failures++;
       if (step === 'prev') triedPrev.add(p.id);
       else if (step === 'next') playlist.skipFailed(p.id, 'next');
-      else step = fromCard && playlist.canPrev() ? 'prev' : 'next';
+      else {
+        triedPrev.add(p.id);
+        step = fromCard && playlist.canPrev() ? 'prev' : 'next';
+      }
       if (failures === 6) onExhausted(e);
     }
   }
