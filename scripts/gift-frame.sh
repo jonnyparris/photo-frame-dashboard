@@ -53,7 +53,11 @@ run_() { sh_ "$1 && echo $2" | grep -q "^$2\$"; }        # on-frame change chain
 say() { printf '\n== %s\n' "$*"; }
 ok() { printf '   ok: %s\n' "$*"; }
 die() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
-pause() { printf '\n>> %s\n   Press Enter when done (Ctrl-C to stop). ' "$*"; read -r _; }
+pause() {
+  printf '\n>> %s\n' "$*"
+  if [ "${GIFT_NONINTERACTIVE:-0}" = 1 ]; then echo "   (stopped for manual step; re-run this step once done)"; exit 42; fi
+  printf '   Press Enter when done (Ctrl-C to stop). '; read -r _
+}
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 wait_adb() {
   printf '   waiting for the frame'
@@ -88,7 +92,7 @@ step_check() {
   [ "$(sh_ id | cut -d' ' -f1)" = "uid=0(root)" ] || die "adb shell is not root"
   [ "$(sh_ getprop sys.boot_completed)" = 1 ] || die "Android has not finished booting"
   echo "   fingerprint: $(sh_ getprop ro.build.fingerprint)"
-  local out; out=$("$ROOT/scripts/pf1007l-boot/install.sh" check) || { echo "$out"; die "install.sh check failed"; }
+  local out; out=$("$ROOT/scripts/pf1007l-boot/install.sh" check </dev/null) || { echo "$out"; die "install.sh check failed"; }
   [ -f "$BACKUP/SERIAL" ] && [ "$(cat "$BACKUP/SERIAL")" != "$(serial)" ] \
     && die "backups/$ID belongs to frame $(cat "$BACKUP/SERIAL"), not this one ($(serial)). Wrong frame id?"
   serial > "$BACKUP/SERIAL"
@@ -124,10 +128,10 @@ step_vendor() {
   done
   echo
   [ $pending = 0 ] || die "vendor apps not recorded as disabled yet; re-run this step"
-  # Frames ship with a factory Wi-Fi network saved (YHK-03, 1YHK-03, AAA888-2.4G). Forget those.
+  # Frames ship with a factory Wi-Fi network saved (YHK-03, 1YHK-03, AAA888-2.4G, A2). Forget those.
   # Your setup network stays for now (the frame needs it); FLASH-DAY.md step 4 covers it.
   local W='wpa_cli -p /data/misc/wifi/sockets -i wlan0' ids n
-  ids=$(sh_ "$W list_networks" | awk -F'\t' 'NR>1 && $2 ~ /^(1?YHK-0[0-9]|AAA888-2\.4G)$/ {print $1}')
+  ids=$(sh_ "$W list_networks" | awk -F'\t' 'NR>1 && $2 ~ /^(1?YHK-0[0-9]|AAA888-2\.4G|A2)$/ {print $1}')
   for n in $ids; do
     sh_ "$W remove_network $n" | grep -q OK || die "could not forget factory network #$n"
     echo "   forgot factory network #$n"
@@ -156,14 +160,22 @@ step_backup() {
   local want; want=$(( $(sh_ cat /sys/class/block/mmcblk0p7/size) * 512 ))
   [ "$want" = 1073741824 ] || echo "   note: system is $want bytes, not the tested 1073741824"
   echo "   reading $((want / 1048576)) MiB over USB, twice (about 10-15 minutes)"
+  # Dim the screen and turn Wi-Fi off while dd runs so a laptop USB port doesn't brown out.
+  local bright; bright=$(sh_ settings get system screen_brightness)
+  sh_ 'svc wifi disable; settings put system screen_brightness 10' >/dev/null
+  restore_power() {
+    sh_ 'svc wifi enable' >/dev/null || true
+    [[ $bright =~ ^[0-9]+$ ]] && sh_ "settings put system screen_brightness $bright" >/dev/null || true
+  }
   adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' > "$BACKUP/system.img.partial"
-  [ "$(wc -c < "$BACKUP/system.img.partial" | tr -d ' ')" = "$want" ] || die "system.img is the wrong size; re-run"
-  adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' | cmp -s - "$BACKUP/system.img.partial" || die "second read differs; re-run"
+  [ "$(wc -c < "$BACKUP/system.img.partial" | tr -d ' ')" = "$want" ] || { restore_power; die "system.img is the wrong size; re-run"; }
+  adb_ exec-out 'dd if=/dev/block/by-name/system bs=1048576 2>/dev/null' | cmp -s - "$BACKUP/system.img.partial" || { restore_power; die "second read differs; re-run"; }
   mv "$BACKUP/system.img.partial" "$BACKUP/system.img"
   adb_ exec-out 'toybox tar -C /system/app -cf - webview 2>/dev/null' > "$BACKUP/stock-webview.tar.partial"
-  tar -tf "$BACKUP/stock-webview.tar.partial" > "$BACKUP/stock-webview.list" 2>/dev/null || die "stock WebView tar is incomplete; re-run"
-  grep -q 'webview/webview.apk$' "$BACKUP/stock-webview.list" || die "stock WebView tar has no webview.apk"
+  tar -tf "$BACKUP/stock-webview.tar.partial" > "$BACKUP/stock-webview.list" 2>/dev/null || { restore_power; die "stock WebView tar is incomplete; re-run"; }
+  grep -q 'webview/webview.apk$' "$BACKUP/stock-webview.list" || { restore_power; die "stock WebView tar has no webview.apk"; }
   mv "$BACKUP/stock-webview.tar.partial" "$BACKUP/stock-webview.tar"
+  restore_power
   (cd "$BACKUP" && shasum -a 256 system.img stock-webview.tar > SHA256SUMS)
   ok "backup in backups/$ID (gitignored; keep it until the frame has run for a week)"
 }
@@ -193,8 +205,8 @@ step_webview() {
         cp /data/local/tmp/wv/webview.apk /system/homehq-new-webview/ &&
         cp /data/local/tmp/wv/lib/*.so /system/homehq-new-webview/lib/arm/ &&
         chown -R root:root /system/homehq-new-webview &&
-        find /system/homehq-new-webview -type d -exec chmod 0755 {} + &&
-        find /system/homehq-new-webview -type f -exec chmod 0644 {} +' STAGED \
+        chmod 0755 /system/homehq-new-webview /system/homehq-new-webview/lib /system/homehq-new-webview/lib/arm &&
+        chmod 0644 /system/homehq-new-webview/webview.apk /system/homehq-new-webview/lib/arm/*.so' STAGED \
     || { remount_ro; die "staging in /system failed (nothing live changed); remove /system/homehq-new-webview by hand"; }
   same_file "$DIAG/webview.apk" /system/homehq-new-webview/webview.apk || { remount_ro; die "staged webview.apk differs (nothing live changed)"; }
   for f in "$lib"/*.so; do
@@ -314,14 +326,14 @@ step_bootfix() {
   # Skip only if already installed with this config AND live verification passes (including MAC).
   if yes_ 'grep -q frame-boot-hook /system/bin/install-recovery.sh' \
     && diff -q <(grep -v '^MAC=' "$conf") <(adb exec-out cat /data/local/frame-boot.conf </dev/null | grep -v '^MAC=') >/dev/null; then
-    local vout; vout=$(FRAME_BOOT_CONF=$conf "$ROOT/scripts/pf1007l-boot/install.sh" verify 2>&1) || true
+    local vout; vout=$(FRAME_BOOT_CONF=$conf "$ROOT/scripts/pf1007l-boot/install.sh" verify </dev/null 2>&1) || true
     if grep -q 'wlan0 MAC is the configured one' <<<"$vout"; then
       ok "boot fixes already installed and verified"; return
     fi
   fi
-  FRAME_BOOT_CONF=$conf "$ROOT/scripts/pf1007l-boot/install.sh" apply
+  FRAME_BOOT_CONF=$conf "$ROOT/scripts/pf1007l-boot/install.sh" apply </dev/null
   power_cycle
-  local out; out=$(FRAME_BOOT_CONF=$conf "$ROOT/scripts/pf1007l-boot/install.sh" verify) || { echo "$out"; die "install.sh verify failed"; }
+  local out; out=$(FRAME_BOOT_CONF=$conf "$ROOT/scripts/pf1007l-boot/install.sh" verify </dev/null) || { echo "$out"; die "install.sh verify failed"; }
   echo "$out" | sed -n '/This boot/,$p'
   grep -q 'wlan0 MAC is the configured one' <<<"$out" || die "wlan0 MAC is not the configured one after the boot"
   ok "boot fixes verified"
