@@ -8,7 +8,7 @@
     "tz": "Europe/London"
   },
   "clock": "24h",
-  "interval": 30,
+  "interval": 60,
   "photos": {
     "immichAlbums": [
       "00000000-0000-0000-0000-000000000000"

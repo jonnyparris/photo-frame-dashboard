@@ -92,7 +92,7 @@ describe('validateProfile', () => {
   it('fills defaults', () => {
     const p = validateProfile(base);
     expect(p.clock).toBe('24h');
-    expect(p.interval).toBe(30);
+    expect(p.interval).toBe(60);
     expect(p.quotes).toEqual({ sets: [], sabbath: false, every: 8 });
     expect(p.nba).toBeNull();
   });

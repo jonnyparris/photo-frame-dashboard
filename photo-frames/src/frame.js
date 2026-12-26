@@ -2,7 +2,7 @@
 // frame's photos with a clock and weather along the bottom and, every few photos, a card:
 // the daily quote, NBA games or upcoming calendar events. Everything it fetches is kept in
 // localStorage, so it starts from the last good data when an API is slow or down.
-import { Playlist, Sequencer, captionFor, inNight, storagePrefix, wmoIcon } from './lib.js';
+import { Playlist, Sequencer, captionFor, classifyGesture, inNight, storagePrefix, wmoIcon } from './lib.js';
 
 const BUILD = __BUILD_ID__;
 const KEY = new URLSearchParams(location.search).get('k') || '';
@@ -39,13 +39,17 @@ function revoke() {
   clearTimeout(quoteTimer);
   clearTimeout(bootHelloTimer);
   clearTimeout(capTimer);
+  clearTimeout(navHintTimer);
   for (const id of intervals) clearInterval(id);
   intervals.length = 0;
   clearCache();
   playlist.update([]);
   lastImg = null;
+  preloaded = null;
+  onCard = false;
+  nightWakeUntil = 0;
   showing = false;
-  for (const l of layers) { l.classList.remove('on', 'is-card'); l.querySelector('.photo').removeAttribute('src'); l.querySelector('.card').innerHTML = ''; }
+  for (const l of layers) { l.classList.remove('on', 'is-card', 'is-quote'); l.querySelector('.photo').removeAttribute('src'); l.querySelector('.card').innerHTML = ''; }
   $('#stage').style.display = 'none';
   $('#hud').style.display = 'none';
   $('#caption').classList.remove('on');
@@ -105,7 +109,9 @@ function applyPhotos(d) {
     clearTimeout(capTimer);
     showing = false;
     lastImg = null;
-    for (const l of layers) { l.classList.remove('on', 'is-card'); l.querySelector('.photo').removeAttribute('src'); }
+    preloaded = null;
+    onCard = false;
+    for (const l of layers) { l.classList.remove('on', 'is-card', 'is-quote'); l.querySelector('.photo').removeAttribute('src'); l.querySelector('.card').innerHTML = ''; }
     $('#caption').classList.remove('on');
     message('Waiting for photos…');
   } else if (!showing) start();
@@ -151,7 +157,8 @@ function tick() {
   $('#clock').innerHTML = clockText(d);
   $('#night-clock').innerHTML = clockText(d);
   $('#date').textContent = fmt(d, { weekday: 'long', day: 'numeric', month: 'long' });
-  document.body.classList.toggle('night', inNight(hhmm(d), state.profile.night));
+  const asleep = inNight(hhmm(d), state.profile.night) && Date.now() >= nightWakeUntil;
+  document.body.classList.toggle('night', asleep);
 }
 
 // ---------------------------------------------------------------- weather
@@ -238,7 +245,7 @@ const CARDS = { quote: quoteCard, nba: nbaCard, calendar: calendarCard };
 
 // ---------------------------------------------------------------- slideshow
 const layers = [...document.querySelectorAll('.layer')];
-let front = 0, showing = false, timer = 0, capTimer = 0, lastImg = null, flip = false;
+let front = 0, showing = false, timer = 0, capTimer = 0, navHintTimer = 0, lastImg = null, flip = false, onCard = false, nightWakeUntil = 0, preloaded = null;
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -250,7 +257,25 @@ function loadImage(src) {
   });
 }
 
-function paint(layer, img, cardHtml) {
+function loadImageCached(src) {
+  if (preloaded && preloaded.src === src) {
+    const p = preloaded.promise;
+    preloaded = null;
+    return p;
+  }
+  return loadImage(src);
+}
+
+function preloadNext() {
+  const upcoming = playlist.peek();
+  if (!upcoming || (preloaded && preloaded.src === upcoming.src)) return;
+  const src = upcoming.src;
+  const promise = loadImage(src);
+  promise.catch(() => { if (preloaded && preloaded.src === src) preloaded = null; });
+  preloaded = { src, promise };
+}
+
+function paint(layer, img, cardHtml, mode) {
   const el = layer.querySelector('.photo');
   const bg = layer.querySelector('.bg');
   el.src = img.src;
@@ -264,56 +289,148 @@ function paint(layer, img, cardHtml) {
     c.filter = 'blur(6px)';
     c.drawImage(img, -16, -16, 160, 112); // overdraw so the blur has no dark edge
   } catch { /* fine */ }
-  el.classList.toggle('move', !cardHtml);
+  el.classList.toggle('move', mode !== 'card');
   el.classList.toggle('alt', (flip = !flip));
   el.style.setProperty('--dur', (state.profile.interval + 3) + 's');
-  layer.classList.toggle('is-card', !!cardHtml);
+  layer.classList.toggle('is-card', mode === 'card');
+  layer.classList.toggle('is-quote', mode === 'quote');
   layer.querySelector('.card').innerHTML = cardHtml || '';
 }
 
-async function show() {
+async function fetchPhoto(step, myGen) {
+  if (step === 'current') {
+    const cur = playlist.current();
+    if (!cur) return null;
+    try { return { p: cur, img: await loadImageCached(cur.src) }; } catch { return null; }
+  }
+  for (let tries = 0; tries < 6; tries++) {
+    const p = step === 'prev' ? playlist.prev() : playlist.next();
+    if (!p) return null;
+    try {
+      const img = await loadImageCached(p.src);
+      if (myGen !== gen || state.revoked) return null;
+      return { p, img };
+    } catch (e) {
+      if (myGen !== gen || state.revoked) return null;
+      if (tries === 5) problem('images failing: ' + e.message);
+    }
+  }
+  return null;
+}
+
+async function show(manual = null) {
   clearTimeout(timer);
   clearTimeout(capTimer);
   if (state.revoked) return;
   const myGen = gen;
-  if (document.body.classList.contains('night')) { timer = setTimeout(show, 60e3); return; }
-  const kind = seq ? seq.next() : 'photo';
+  if (document.body.classList.contains('night')) { timer = setTimeout(() => show(), 60e3); return; }
+  const kind = manual ? 'photo' : (seq ? seq.next() : 'photo');
   const back = layers[1 - front];
   let hold = state.profile.interval * 1000;
   let cap = '';
-  if (kind !== 'photo') {
+  if (kind !== 'photo' && kind !== 'quote') {
     const html = CARDS[kind]();
     if (!html || !lastImg) return show();
-    paint(back, lastImg, html);
-    hold = Math.max(hold, kind === 'quote' ? 20000 : 25000);
+    paint(back, lastImg, html, 'card');
+    onCard = true;
+    hold = Math.min(hold, 25000);
   } else {
-    let img = null, p = null;
-    for (let tries = 0; tries < 6 && !img; tries++) {
-      p = playlist.next();
-      if (!p) break;
-      try { img = await loadImage(p.src); } catch (e) { if (tries === 5) problem('images failing: ' + e.message); }
-      if (myGen !== gen || state.revoked) return;
+    const step = manual || 'next';
+    const got = await fetchPhoto(step, myGen);
+    if (myGen !== gen || state.revoked) return;
+    if (!got) {
+      // At the start of history on 'prev', keep the current photo and resume normal timing.
+      timer = setTimeout(() => show(), manual === 'prev' ? hold : 30e3);
+      return;
     }
-    if (!img) { timer = setTimeout(show, 30e3); return; }
-    lastImg = img;
-    paint(back, img, null);
-    cap = captionFor(p.date, localYmd(now()));
+    const qHtml = kind === 'quote' ? quoteCard() : null;
+    lastImg = got.img;
+    onCard = false;
+    paint(back, got.img, qHtml, qHtml ? 'quote' : null);
+    cap = captionFor(got.p.date, localYmd(now()));
   }
   if (myGen !== gen || state.revoked) return;
+  $('#stage').classList.toggle('fast', !!manual);
   back.classList.add('on');
   layers[front].classList.remove('on');
   front = 1 - front;
   const c = $('#caption');
   c.classList.remove('on');
-  if (cap) capTimer = setTimeout(() => { if (myGen === gen && !state.revoked) { c.textContent = cap; c.classList.add('on'); } }, 1200);
-  timer = setTimeout(show, hold);
+  if (cap) capTimer = setTimeout(() => { if (myGen === gen && !state.revoked) { c.textContent = cap; c.classList.add('on'); } }, manual ? 280 : 1200);
+  preloadNext();
+  timer = setTimeout(() => show(), hold);
+}
+
+function flashNav(dir) {
+  clearTimeout(navHintTimer);
+  const prevEl = $('#nav-prev'), nextEl = $('#nav-next');
+  prevEl.classList.toggle('on', dir === 'prev');
+  nextEl.classList.toggle('on', dir === 'next');
+  navHintTimer = setTimeout(() => { prevEl.classList.remove('on'); nextEl.classList.remove('on'); }, 420);
+}
+
+function navigate(dir) {
+  if (state.revoked || !state.profile || !playlist.size) return;
+  if (document.body.classList.contains('night')) {
+    nightWakeUntil = Date.now() + 120e3;
+    tick();
+    gen++;
+    show(lastImg ? 'current' : 'next');
+    return;
+  }
+  if (nightWakeUntil > Date.now()) nightWakeUntil = Date.now() + 120e3;
+  const step = dir === 'prev' && onCard ? 'current' : dir;
+  if (step === 'prev' && playlist.cursor <= 0) return;
+  flashNav(dir);
+  gen++;
+  show(step);
+}
+
+function bindNav() {
+  let touch = null, mouse = null, lastTouch = 0;
+  document.addEventListener('touchstart', (e) => {
+    lastTouch = Date.now();
+    if (e.touches.length > 1) { touch = { multi: true }; return; }
+    const t = e.touches[0];
+    touch = { x: t.clientX, y: t.clientY, t: Date.now(), multi: false };
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (touch && e.touches.length > 1) touch.multi = true;
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => { touch = null; }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    lastTouch = Date.now();
+    if (!touch) return;
+    if (e.touches.length > 0) { touch.multi = true; return; }
+    const g = touch;
+    touch = null;
+    if (g.multi || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    const dir = classifyGesture({ dx: t.clientX - g.x, dy: t.clientY - g.y, dt: Date.now() - g.t, x: t.clientX, width: innerWidth, multiTouch: false });
+    if (dir) navigate(dir);
+  }, { passive: true });
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || Date.now() - lastTouch < 800) return;
+    mouse = { x: e.clientX, y: e.clientY, t: Date.now() };
+  });
+  document.addEventListener('mouseup', (e) => {
+    if (!mouse || Date.now() - lastTouch < 800) { mouse = null; return; }
+    const g = mouse;
+    mouse = null;
+    const dir = classifyGesture({ dx: e.clientX - g.x, dy: e.clientY - g.y, dt: Date.now() - g.t, x: e.clientX, width: innerWidth, multiTouch: false });
+    if (dir) navigate(dir);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); navigate('next'); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); navigate('prev'); }
+  });
 }
 
 async function start() {
   if (showing || !state.profile) return;
   showing = true;
   message('');
-  // First a photo (cards sit on top of the last photo), then today's quote.
+  // First a clean photo, then today's discreet quote on the next photo.
   await show();
   if (seq && state.profile.quotes.on && state.quote) { seq.pending.unshift('quote'); seq.sinceCard = 1; }
 }
@@ -365,4 +482,5 @@ async function boot() {
   intervals.push(setInterval(() => { tick(); renderWeather(); }, 15e3));
 }
 
+bindNav();
 boot();

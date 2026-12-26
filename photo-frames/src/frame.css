@@ -1,30 +1,32 @@
 /* Photo frame page. Targets Android WebView 106 on a 1280x800 panel: no :has(), nesting,
    oklch() or color-mix(). Only opacity and transform animate, so the A33's GPU keeps up. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; cursor: none; }
-body { font-family: Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #fff; cursor: none; touch-action: none; }
+body { font-family: Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 
 #stage, .layer, .bg, .photo, .card, #night, #msg { position: absolute; inset: 0; }
 .layer { opacity: 0; transition: opacity 1.6s ease; }
+#stage.fast .layer { transition: opacity .28s ease; }
 .layer.on { opacity: 1; }
 .bg { width: 100%; height: 100%; transform: scale(1.15); opacity: .55; }
 .photo { width: 100%; height: 100%; object-fit: contain; }
 .photo.fill { object-fit: cover; }
-.layer.on .photo.move { animation: drift var(--dur, 30s) linear forwards; }
+.layer.on .photo.move { animation: drift var(--dur, 60s) linear forwards; }
 .layer.on .photo.move.alt { animation-name: drift-alt; }
 @keyframes drift { from { transform: scale(1); } to { transform: scale(1.07) translate(-1%, -1%); } }
 @keyframes drift-alt { from { transform: scale(1.07) translate(1%, 1%); } to { transform: scale(1); } }
 
-/* Cards: quote, NBA, calendar. Shown as their own slides over a dimmed photo. */
-.card { display: none; align-items: center; justify-content: center; padding: 7vh 9vw 22vh; background: rgba(8, 10, 14, .62); }
+/* Cards: NBA and calendar sit over a dimmed photo; quotes sit discreetly in the top-right corner. */
+.card { display: none; align-items: center; justify-content: center; padding: 7vh 9vw 22vh; background: rgba(8, 10, 14, .62); pointer-events: none; }
 .layer.is-card .card { display: flex; }
 .layer.is-card .photo { opacity: .5; }
-.quote { max-width: 980px; text-align: center; }
-.quote .greet { font-size: 2.1vw; letter-spacing: .3em; text-transform: uppercase; color: #f3d9a4; margin-bottom: 3.2vh; }
-.quote .text { font-family: "Noto Serif", Georgia, "Times New Roman", serif; font-size: 3.7vw; line-height: 1.38; text-shadow: 0 2px 18px rgba(0,0,0,.6); }
-.quote .text.long { font-size: 2.9vw; }
-.quote .text.xlong { font-size: 2.4vw; }
-.quote .by { margin-top: 3.4vh; font-size: 1.75vw; color: rgba(255,255,255,.75); letter-spacing: .04em; }
+.layer.is-quote .card { display: block; top: 3.2vh; right: 3.2vw; bottom: auto; left: auto; padding: 0; background: none; }
+.quote { max-width: 40vw; text-align: left; padding: 1.5vh 1.7vw; border-radius: 14px; background: rgba(8, 10, 14, .48); border: 1px solid rgba(255,255,255,.10); box-shadow: 0 4px 20px rgba(0,0,0,.28); }
+.quote .greet { font-size: 1.0vw; letter-spacing: .22em; text-transform: uppercase; color: #f3d9a4; margin-bottom: .6vh; }
+.quote .text { font-family: "Noto Serif", Georgia, "Times New Roman", serif; font-size: 1.55vw; line-height: 1.4; color: rgba(255,255,255,.92); text-shadow: 0 1px 6px rgba(0,0,0,.45); }
+.quote .text.long { font-size: 1.35vw; }
+.quote .text.xlong { font-size: 1.18vw; }
+.quote .by { margin-top: .75vh; font-size: 1.05vw; color: rgba(255,255,255,.65); letter-spacing: .03em; }
 .panel { width: 100%; max-width: 1060px; }
 .panel h2 { font-weight: 300; font-size: 2.2vw; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.7); margin-bottom: 3vh; }
 .panel .cols { display: flex; gap: 4vw; }
@@ -54,8 +56,13 @@ body { font-family: Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-sm
 #weather .days { display: flex; gap: 1.8vw; justify-content: flex-end; margin-top: 1.4vh; font-size: 1.35vw; color: rgba(255,255,255,.8); }
 #weather .days div { text-align: center; }
 #weather .days svg { width: 2.2vw; height: 2.2vw; display: block; margin: .3vh auto; }
-#caption { position: absolute; top: 3.4vh; left: 3.4vw; font-size: 1.5vw; padding: .7vh 1.2vw; border-radius: 999px; background: rgba(0,0,0,.35); color: rgba(255,255,255,.9); opacity: 0; transition: opacity 1.2s ease; }
+#caption { position: absolute; top: 3.4vh; left: 3.4vw; font-size: 1.5vw; padding: .7vh 1.2vw; border-radius: 999px; background: rgba(0,0,0,.35); color: rgba(255,255,255,.9); opacity: 0; transition: opacity 1.2s ease; pointer-events: none; }
 #caption.on { opacity: 1; }
+
+.nav-hint { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 48px; border-radius: 999px; background: rgba(0,0,0,.38); color: rgba(255,255,255,.85); font-size: 30px; line-height: 44px; text-align: center; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+#nav-prev { left: 2.2vw; }
+#nav-next { right: 2.2vw; }
+.nav-hint.on { opacity: 1; transition: opacity .08s ease; }
 
 #night { display: none; background: #000; align-items: center; justify-content: center; }
 body.night #night { display: flex; }

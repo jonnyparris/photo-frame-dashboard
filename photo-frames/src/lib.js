@@ -9,11 +9,20 @@ export function shuffle(a, rand = Math.random) {
   return b;
 }
 
-// The play order. Walks a shuffled copy of the list and reshuffles at the end. When the list
+// The play order. Walks a shuffled copy of the list and reshuffles at the end, keeping a
+// short history so the viewer can swipe or tap back through recent photos. When the list
 // is refreshed, photos that were not there before go to the front of the queue, so a photo
 // someone just added shows up within a few slides; removed photos drop out.
 export class Playlist {
-  constructor(rand = Math.random) { this.rand = rand; this.byId = new Map(); this.queue = []; this.known = null; }
+  constructor(rand = Math.random, maxHistory = 50) {
+    this.rand = rand;
+    this.maxHistory = maxHistory;
+    this.byId = new Map();
+    this.queue = [];
+    this.known = null;
+    this.history = [];
+    this.cursor = -1;
+  }
 
   update(photos) {
     const next = new Map(photos.map((p) => [p.id, p]));
@@ -23,15 +32,70 @@ export class Playlist {
     this.queue = shuffle(fresh, this.rand).concat(this.queue);
     if (!this.known) this.queue = shuffle([...next.keys()], this.rand);
     this.known = new Set(next.keys());
+
+    let removedAtOrBefore = 0;
+    const kept = [];
+    for (let i = 0; i < this.history.length; i++) {
+      if (next.has(this.history[i])) kept.push(this.history[i]);
+      else if (i <= this.cursor) removedAtOrBefore++;
+    }
+    this.history = kept;
+    this.cursor = Math.min(this.history.length - 1, this.cursor - removedAtOrBefore);
   }
 
   get size() { return this.byId.size; }
 
+  current() {
+    return this.cursor >= 0 && this.cursor < this.history.length ? this.byId.get(this.history[this.cursor]) || null : null;
+  }
+
+  _ensureQueue() {
+    if (this.queue.length || !this.byId.size) return;
+    this.queue = shuffle([...this.byId.keys()], this.rand);
+    const curId = this.history[this.cursor];
+    if (this.queue.length > 1 && this.queue[0] === curId) {
+      this.queue.push(this.queue.shift());
+    }
+  }
+
   next() {
     if (!this.byId.size) return null;
-    if (!this.queue.length) this.queue = shuffle([...this.byId.keys()], this.rand);
-    return this.byId.get(this.queue.shift()) || this.next();
+    if (this.cursor < this.history.length - 1) {
+      this.cursor++;
+      return this.byId.get(this.history[this.cursor]) || this.next();
+    }
+    this._ensureQueue();
+    const id = this.queue.shift();
+    const p = this.byId.get(id);
+    if (!p) return this.next();
+    this.history.push(id);
+    if (this.history.length > this.maxHistory) this.history.shift();
+    this.cursor = this.history.length - 1;
+    return p;
   }
+
+  prev() {
+    if (this.cursor <= 0) return null;
+    this.cursor--;
+    return this.byId.get(this.history[this.cursor]) || null;
+  }
+
+  peek() {
+    if (!this.byId.size) return null;
+    if (this.cursor < this.history.length - 1) return this.byId.get(this.history[this.cursor + 1]) || null;
+    this._ensureQueue();
+    return this.byId.get(this.queue[0]) || null;
+  }
+}
+
+// Classify a touch or mouse gesture into 'next', 'prev', or null.
+// Multi-touch is always ignored so the kiosk's 2-finger settings hold stays untouched.
+export function classifyGesture({ dx, dy, dt, x, width, multiTouch = false }) {
+  if (multiTouch) return null;
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ax >= 40 && ax > ay * 1.2 && dt < 1200) return dx < 0 ? 'next' : 'prev';
+  if (ax < 25 && ay < 25 && dt < 550) return x < width * 0.35 ? 'prev' : 'next';
+  return null;
 }
 
 // Which slide comes next: photos, with a card after every `every` photos for each enabled

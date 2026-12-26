@@ -40,7 +40,7 @@ export function validateProfile(p) {
     name: p.name || p.id,
     location: { name: loc.name || '', lat: loc.lat, lon: loc.lon, tz: loc.tz },
     clock: p.clock || '24h',
-    interval: Math.max(8, Math.min(600, Number(p.interval) || 30)),
+    interval: Math.max(8, Math.min(600, Number(p.interval) || 60)),
     photos: { immichAlbums: immich, googleAlbums: google },
     quotes: { sets: q.sets, sabbath: !!q.sabbath, every: Math.max(2, Number(q.every) || 8) },
     nba: p.nba ? { team: p.nba.team || null, every: Math.max(2, Number(p.nba.every) || 10) } : null,
