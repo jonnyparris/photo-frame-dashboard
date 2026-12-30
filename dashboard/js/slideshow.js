@@ -40,14 +40,14 @@
   function kb(p, still) {
     var dx = (Math.random() > 0.5 ? 1 : -1) * (1 + Math.random() * 2.5) + '%';
     var dy = (Math.random() > 0.5 ? 1 : -1) * (0.5 + Math.random() * 1.5) + '%';
-    return '<div class="kb' + (still ? ' kb--still' : '') + '" style="--dx:' + dx + ';--dy:' + dy + '"><img src="' + src(p, true) + '" alt=""></div>';
+    return '<div class="kb' + (still ? ' kb--still' : '') + '" style="--dx:' + dx + ';--dy:' + dy + '"><img decoding="async" src="' + src(p, true) + '" alt=""></div>';
   }
 
   var BUILD = {
     cover: function (ps, o) {
       var p = ps[0];
       if (p.o === 'p') {
-        return '<div class="slide slide--fit"><img class="blurfill" src="' + src(p) + '" alt=""><img class="fitimg" src="' + src(p, true) + '" alt="">' + (o.captions ? caption(ps) : '') + '</div>';
+        return '<div class="slide slide--fit"><img class="fitimg" decoding="async" src="' + src(p, true) + '" alt="">' + (o.captions ? caption(ps) : '') + '</div>';
       }
       return '<div class="slide slide--cover">' + kb(p) + (o.captions ? caption(ps) : '') + '</div>';
     },
@@ -59,8 +59,8 @@
     },
     polaroid: function (ps) {
       var p = ps[0], m = App.photoMeta(p), rot = (Math.random() * 5 - 2.5).toFixed(1);
-      return '<div class="slide slide--polaroid"><img class="blurfill" src="' + src(p) + '" alt="">' +
-        '<figure class="polaroid polaroid--' + p.o + '" style="transform:rotate(' + rot + 'deg)"><div class="polaroid-img"><img src="' + src(p, true) + '" alt=""></div>' +
+      return '<div class="slide slide--polaroid">' +
+        '<figure class="polaroid polaroid--' + p.o + '" style="transform:rotate(' + rot + 'deg)"><div class="polaroid-img"><img decoding="async" src="' + src(p, true) + '" alt=""></div>' +
         '<figcaption class="serif"><i>' + App.esc(m.place) + ', ' + m.monthYear + '</i></figcaption></figure></div>';
     }
   };
@@ -136,6 +136,12 @@
     if (first && !first.complete) { first.addEventListener('load', show); first.addEventListener('error', show); setTimeout(show, 2500); }
     else show();
     if (this.o.onChange) this.o.onChange(slide);
+    // Warm the next image in browser cache so transitions don't stall on the A33.
+    if (this.queue.length) {
+      var pre = new Image();
+      pre.decoding = 'async';
+      pre.src = src(this.queue[0], true);
+    }
   };
 
   S.next = function () {

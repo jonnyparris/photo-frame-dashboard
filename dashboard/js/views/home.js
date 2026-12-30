@@ -3,10 +3,19 @@
   'use strict';
   var D = window.DATA, V = {};
 
+  function netPill() {
+    var s = D.stock;
+    if (!s || typeof s.price !== 'number') return '';
+    var up = s.change >= 0;
+    return '<button class="h-net ' + (up ? 'is-up' : 'is-down') + '" data-go="news">' +
+      '<b>NET</b><span class="num">$' + s.price.toFixed(2) + '</span>' +
+      '<small class="num">' + (up ? '+' : '') + s.changePct.toFixed(1) + '%</small></button>';
+  }
+
   function clock() {
     var n = App.now();
-    return '<div class="h-time num">' + App.fmt.time(n, false) + '<span class="h-ampm">' + App.fmt.ampm(n) + '</span></div>' +
-      '<div class="h-date"><b>' + App.fmt.day(n) + '</b> ' + App.fmt.month(n) + ' ' + n.getDate() + '</div>';
+    return '<div class="h-time num" data-go="calendar">' + App.fmt.time(n, false) + '<span class="h-ampm">' + App.fmt.ampm(n) + '</span></div>' +
+      '<div class="h-date-row"><div class="h-date" data-go="calendar"><b>' + App.fmt.day(n) + '</b> ' + App.fmt.monthShort(n) + ' ' + n.getDate() + '</div>' + netPill() + '</div>';
   }
 
   function weather() {
@@ -197,7 +206,7 @@
         else { side += '<button class="h-shop card" data-go="shopping"></button>'; rows.push('110px'); }
         side += '<div class="h-small"><div class="h-todos card"></div><div class="h-quote card"></div></div>'; rows.push('140px');
         el.innerHTML = '<div class="home">' +
-          '<div class="h-clock" data-go="calendar"></div>' +
+          '<div class="h-clock"></div>' +
           '<div class="h-weather" data-weather></div>' +
           '<div class="h-presence"></div>' +
           '<div class="h-main"><div class="h-hero-slot"></div><div class="h-lanes" style="grid-template-columns:repeat(' + D.people.length + ',1fr)"></div></div>' +

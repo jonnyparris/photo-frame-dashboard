@@ -1,10 +1,14 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "home-dashboard",
+  "account_id": "4b430e167a301330d13a9bb42f3986a2",
   "compatibility_date": "2026-09-30",
   "main": "./worker.js",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS"
+  },
+  "ai": {
+    "binding": "AI"
   }
 }

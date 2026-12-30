@@ -241,9 +241,9 @@ button.card:active, .h-hero:active, .h-photo:active { transform: scale(.985); }
 /* ---------------------------------------------------------------- night dashboard (tap on night clock) */
 .stage[data-mode="nightdash"] > .rail,
 .stage[data-mode="nightdash"] > .views {
-  filter: invert(1) hue-rotate(180deg) grayscale(1) sepia(1) saturate(5) hue-rotate(-38deg) brightness(.62);
+  filter: invert(1) hue-rotate(180deg) brightness(.68) contrast(.92) sepia(.12);
 }
-.stage[data-mode="nightdash"] { background: #000; }
+.stage[data-mode="nightdash"] { background: #0A0908; }
 
 /* ---------------------------------------------------------------- diagnostics overlay (?diag) */
 .diag {

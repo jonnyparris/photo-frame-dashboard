@@ -11,8 +11,21 @@
 .h-clock { grid-column: 1 / 5; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 6px; border-bottom: 3px solid var(--ink); }
 .h-time { font-size: var(--fs-clock); line-height: .78; letter-spacing: -.035em; display: flex; align-items: flex-start; }
 .h-ampm { font-size: 28px; font-weight: 800; letter-spacing: .06em; margin: 6px 0 0 10px; }
-.h-date { font-size: 24px; margin-top: 14px; font-family: var(--serif); }
-.h-date b { font-family: var(--sans); font-weight: 800; font-stretch: 75%; text-transform: uppercase; letter-spacing: .06em; font-size: 20px; margin-right: 6px; }
+.h-date-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; min-width: 0; }
+.h-date { font-size: 21px; font-family: var(--serif); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.h-date b { font-family: var(--sans); font-weight: 800; font-stretch: 75%; text-transform: uppercase; letter-spacing: .05em; font-size: 18px; margin-right: 5px; }
+.h-net {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 5px 11px; border-radius: 999px;
+  background: var(--card); border: 1.5px solid var(--line);
+  font-size: 15px; line-height: 1; white-space: nowrap;
+}
+.h-net:active { background: var(--paper-2); transform: scale(.96); }
+.h-net b { font-size: 12px; font-weight: 800; letter-spacing: .08em; color: var(--mute); }
+.h-net span { font-size: 16px; color: var(--ink); }
+.h-net small { font-size: 14px; font-weight: 800; }
+.h-net.is-up small { color: var(--ok); }
+.h-net.is-down small { color: var(--alert); }
 
 /* ---- weather */
 .h-weather { grid-column: 5 / 10; border-bottom: 3px solid var(--ink); padding: 0 8px 6px; display: flex; flex-direction: column; justify-content: flex-end; }

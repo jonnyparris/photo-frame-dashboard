@@ -89,7 +89,7 @@
       return {
         id: x.id,
         url: immichBase(c) + '/api/assets/' + x.id + '/thumbnail' + kq,
-        full: immichBase(c) + '/api/assets/' + x.id + '/original' + kq,
+        full: immichBase(c) + '/api/assets/' + x.id + '/thumbnail?size=preview&apiKey=' + encodeURIComponent(c.key),
         o: (w != null && h != null && w < h) ? 'p' : 'l',
         date: when, from: 'ruskin', tag: tag, fav: !!x.isFavorite
       };
@@ -158,6 +158,24 @@
     }).catch(function () {});
   }
 
+  function loadStock() {
+    api('stock').then(function (res) {
+      if (res && typeof res.price === 'number') { D.stock = res; App.emit('data'); }
+    }).catch(function () {});
+  }
+
+  function loadNews() {
+    api('news').then(function (res) {
+      if (res && res.sections) { D.news = res; App.emit('data'); }
+    }).catch(function () {});
+  }
+
+  function loadPtQuiz() {
+    api('pt-quiz').then(function (res) {
+      if (res && Array.isArray(res.items) && res.items.length) { D.ptQuiz = res; App.emit('data'); }
+    }).catch(function () {});
+  }
+
   function loadConfig() { api('config').then(applyConfig).catch(function () {}); }
 
   function todoAction(action, id) {
@@ -174,10 +192,16 @@
     loadWeather();
     loadImmich();
     loadTodos();
+    loadStock();
+    loadNews();
+    loadPtQuiz();
     setInterval(loadCalendar, 10 * 60 * 1000);
     setInterval(loadWeather, 15 * 60 * 1000);
     setInterval(loadConfig, 60 * 1000); // polls buildVersion → auto-reload on deploy
     setInterval(loadImmich, 5 * 60 * 1000);
     setInterval(loadTodos, 2 * 60 * 1000);
+    setInterval(loadStock, 5 * 60 * 1000);
+    setInterval(loadNews, 15 * 60 * 1000);
+    setInterval(loadPtQuiz, 60 * 60 * 1000);
   });
 })();

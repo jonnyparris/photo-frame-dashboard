@@ -8,6 +8,7 @@ import './views/home.js';
 import './views/calendar.js';
 import './views/shopping.js';
 import './views/photos.js';
+import './views/news.js';
 import './views/control.js';
 import './views/ambient.js';
 import './live.js';

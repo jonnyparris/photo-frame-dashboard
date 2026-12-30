@@ -384,6 +384,14 @@
     });
   }
 
+  // Arriving at the calendar always means "today, by person", never wherever the last person
+  // left it: this is a wall panel, so the state someone walks up to has to be predictable.
+  function enter() {
+    V.mode = 'day';
+    V.date = App.dayStart(App.now());
+    V.scroll = null;
+  }
+
   App.register('calendar', {
     show: function (el, opts) {
       if (!V.el) {
@@ -391,10 +399,10 @@
         el.addEventListener('click', onClick);
         swipe(el);
       }
-      if (!V.date) V.date = App.dayStart(App.now());
-      if (!opts.rerender) V.scroll = null;
+      if (!opts.rerender) enter();
       render();
-    }
+    },
+    resume: function () { enter(); render(); }
   });
   App.on('minute', function () {
     if (App.current !== 'calendar') return;
