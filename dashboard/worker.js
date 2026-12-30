@@ -2,6 +2,9 @@
 // guarded JSON endpoints that pull private/third-party data the WebView cannot fetch directly:
 //   /api/calendar  — the family Google Calendar (private ICS), parsed + recurring events expanded
 //   /api/weather   — Open-Meteo forecast for a fixed location, reshaped to the app's weather model
+//   /api/stock     — Cloudflare (NET) quote + 5-day closes from Yahoo Finance
+//   /api/news      — Portugal, UK, World & Tech, and Grafana English RSS headlines
+//   /api/pt-quiz   — daily 5-word topical B2 European Portuguese vocab quiz (Workers AI + fallback)
 //   /api/photos    — list of photos in the R2 bucket (empty until the owner uploads some)
 //   /api/ha/config — Home Assistant URL + long-lived token, for LAN-only direct calls from the frame
 //   /api/config    — feature flags so the client can hide unconfigured sections
@@ -252,28 +255,59 @@ async function weather() {
 async function stock() {
   const now = Date.now();
   const cache = caches.default;
-  const cacheKey = 'https://homehq.local/api/stock?v=1&t=' + Math.floor(now / 300000);
+  const cacheKey = 'https://homehq.local/api/stock?v=2&t=' + Math.floor(now / 300000);
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
 
   const url = 'https://query1.finance.yahoo.com/v8/finance/chart/NET?range=5d&interval=1d';
-  const res = await fetch(url, {
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; HomeHQ/1.0)', accept: 'application/json' },
-  });
-  if (!res.ok) return json({ error: 'stock fetch failed', status: res.status }, 502);
-  const data = await res.json();
+  let data;
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(5000),
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; HomeHQ/1.0)', accept: 'application/json' },
+    });
+    if (!res.ok) return json({ error: 'stock fetch failed', status: res.status }, 502);
+    data = await res.json();
+  } catch {
+    return json({ error: 'stock fetch failed' }, 502);
+  }
   const result = data && data.chart && data.chart.result && data.chart.result[0];
   if (!result || !result.meta) return json({ error: 'stock shape unexpected' }, 502);
   const m = result.meta;
-  const rawCloses = ((result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [])
-    .filter((n) => typeof n === 'number' && Number.isFinite(n));
-  const price = typeof m.regularMarketPrice === 'number' ? m.regularMarketPrice : rawCloses[rawCloses.length - 1];
-  const prevClose = typeof m.chartPreviousClose === 'number'
-    ? m.chartPreviousClose
-    : (typeof m.previousClose === 'number' ? m.previousClose : (rawCloses.length > 1 ? rawCloses[rawCloses.length - 2] : price));
-  // Prefer previous trading day's close from series when available so 1D change is accurate.
-  const dayPrev = rawCloses.length >= 2 ? rawCloses[rawCloses.length - 2] : prevClose;
-  const refPrev = (typeof m.previousClose === 'number' && m.previousClose > 0) ? m.previousClose : dayPrev;
+  const timestamps = Array.isArray(result.timestamp) ? result.timestamp : [];
+  const rawSeries = (result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [];
+  const candles = [];
+  for (let i = 0; i < rawSeries.length; i++) {
+    const c = rawSeries[i];
+    if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+      candles.push({ ts: typeof timestamps[i] === 'number' ? timestamps[i] : 0, close: c });
+    }
+  }
+  const rawCloses = candles.map((c) => c.close);
+  const hasLivePrice = typeof m.regularMarketPrice === 'number' && Number.isFinite(m.regularMarketPrice) && m.regularMarketPrice > 0;
+  const price = hasLivePrice ? m.regularMarketPrice : rawCloses[rawCloses.length - 1];
+  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+    return json({ error: 'stock shape unexpected' }, 502);
+  }
+
+  // Prefer Yahoo's explicit previousClose; otherwise derive the prior trading day's close from
+  // the daily candle series without using chartPreviousClose (which precedes the 5d range).
+  let refPrev = (typeof m.previousClose === 'number' && Number.isFinite(m.previousClose) && m.previousClose > 0)
+    ? m.previousClose
+    : null;
+  if (refPrev == null && candles.length) {
+    const last = candles[candles.length - 1];
+    const marketDay = typeof m.regularMarketTime === 'number' ? Math.floor(m.regularMarketTime / 86400) : null;
+    const lastDay = last.ts ? Math.floor(last.ts / 86400) : null;
+    if (hasLivePrice && marketDay != null && lastDay != null && lastDay < marketDay) {
+      // Live quote is for a newer trading day than the last completed candle in the series.
+      refPrev = last.close;
+    } else if (candles.length >= 2) {
+      // Last candle is today's (or the latest closed session on weekends/holidays), so prior day is len - 2.
+      refPrev = candles[candles.length - 2].close;
+    }
+  }
+  if (refPrev == null) refPrev = price;
   const change = price - refPrev;
   const changePct = refPrev ? (change / refPrev) * 100 : 0;
 
@@ -313,20 +347,49 @@ const NEWS_FEEDS = {
   ],
 };
 
+const XML_ENTITIES = Object.assign(Object.create(null), {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201D', ldquo: '\u201C',
+  mdash: '\u2014', ndash: '\u2013', hellip: '\u2026',
+});
+function decodeEntitiesOnce(s) {
+  return String(s || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code) => {
+    const low = code.toLowerCase();
+    if (Object.hasOwn(XML_ENTITIES, low)) return XML_ENTITIES[low];
+    if (low.startsWith('#x')) {
+      try { return String.fromCodePoint(parseInt(low.slice(2), 16)); } catch { return ''; }
+    }
+    if (low.startsWith('#')) {
+      try { return String.fromCodePoint(parseInt(low.slice(1), 10)); } catch { return ''; }
+    }
+    return m;
+  });
+}
+
+const HTML_TAG_RE = /<\/?(?:a|b|i|em|strong|u|p|br|span|div|font|img|ul|ol|li|h[1-6]|small|figure|figcaption)(?:\s+[^<>]*)?\/?>/gi;
+
 function decodeXml(s) {
-  return String(s || '')
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ''; } })
-    .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(parseInt(d, 10)); } catch { return ''; } })
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  // Decode XML entities only outside CDATA segments so mixed CDATA + escaped HTML works.
+  const raw = String(s || '');
+  const parts = [];
+  const re = /<!\[CDATA\[([\s\S]*?)\]\]>/g;
+  let last = 0, m;
+  while ((m = re.exec(raw))) {
+    if (m.index > last) parts.push(decodeEntitiesOnce(raw.slice(last, m.index)));
+    parts.push(m[1]);
+    last = m.index + m[0].length;
+  }
+  if (last < raw.length) parts.push(decodeEntitiesOnce(raw.slice(last)));
+  const stripped = parts.join('').replace(HTML_TAG_RE, ' ');
+  return decodeEntitiesOnce(stripped).replace(/\s+/g, ' ').trim();
+}
+
+function trimSummary(s, maxChars) {
+  const chars = Array.from(s || '');
+  if (chars.length <= maxChars) return s || '';
+  const cut = chars.slice(0, maxChars).join('');
+  const sp = cut.lastIndexOf(' ');
+  return (sp > maxChars * 0.6 ? cut.slice(0, sp) : cut).trim() + '\u2026';
 }
 
 function xmlTag(block, tag) {
@@ -352,7 +415,7 @@ function parseRss(xml, defaultSource) {
       }
     }
     const rawDesc = xmlTag(b, 'description');
-    const summary = rawDesc && rawDesc !== title ? rawDesc.slice(0, 260) : '';
+    const summary = rawDesc && rawDesc !== title ? trimSummary(rawDesc, 260) : '';
     const pubRaw = xmlTag(b, 'pubDate');
     const ts = pubRaw ? Date.parse(pubRaw) : 0;
     items.push({
@@ -376,6 +439,7 @@ async function fetchNewsData() {
   const fetchFeed = async (f) => {
     try {
       const res = await fetch(f.url, {
+        signal: AbortSignal.timeout(5000),
         headers: { 'user-agent': 'Mozilla/5.0 (compatible; HomeHQ/1.0)', accept: 'application/rss+xml, application/xml, text/xml' },
       });
       if (!res.ok) return [];
@@ -414,10 +478,14 @@ async function fetchNewsData() {
     return [k, dedup];
   }));
 
-  const payload = { updated: new Date(now).toISOString(), sections: Object.fromEntries(sectionResults) };
-  const resp = json(payload);
-  resp.headers.set('cache-control', 'public, max-age=900');
-  await cache.put(cacheKey, resp.clone());
+  const sections = Object.fromEntries(sectionResults);
+  const totalItems = Object.values(sections).reduce((sum, list) => sum + list.length, 0);
+  const payload = { updated: new Date(now).toISOString(), sections };
+  if (totalItems > 0) {
+    const resp = json(payload);
+    resp.headers.set('cache-control', 'public, max-age=900');
+    await cache.put(cacheKey, resp.clone());
+  }
   return payload;
 }
 
@@ -475,19 +543,29 @@ function fallbackQuiz(dateKey) {
 function validQuizItems(raw, dateKey) {
   if (!Array.isArray(raw) || raw.length < 5) return null;
   const out = [];
+  const seenWords = new Set();
   for (const it of raw.slice(0, 5)) {
     if (!it || typeof it.word !== 'string' || typeof it.answer !== 'string' || !Array.isArray(it.choices)) return null;
-    const choices = it.choices.map((c) => String(c || '').trim()).filter(Boolean);
+    const word = it.word.trim();
+    const answer = it.answer.trim();
+    const examplePt = typeof it.examplePt === 'string' ? it.examplePt.trim() : '';
+    const exampleEn = typeof it.exampleEn === 'string' ? it.exampleEn.trim() : '';
+    if (!word || !answer || !examplePt || !exampleEn) return null;
+    const wordKey = word.toLowerCase();
+    if (seenWords.has(wordKey)) return null;
+    seenWords.add(wordKey);
+    if (it.choices.some((c) => typeof c !== 'string')) return null;
+    const choices = it.choices.map((c) => c.trim()).filter(Boolean);
     const uniq = Array.from(new Set(choices));
-    if (uniq.length !== 4 || !uniq.includes(it.answer.trim())) return null;
+    if (uniq.length !== 4 || !uniq.includes(answer)) return null;
     out.push({
-      word: it.word.trim(),
-      pos: String(it.pos || '').trim().slice(0, 16),
-      answer: it.answer.trim(),
-      choices: shuffleChoices(uniq, dateKey + ':' + it.word.trim()),
-      examplePt: String(it.examplePt || '').trim(),
-      exampleEn: String(it.exampleEn || '').trim(),
-      topic: String(it.topic || '').trim().slice(0, 40),
+      word,
+      pos: typeof it.pos === 'string' ? it.pos.trim().slice(0, 16) : '',
+      answer,
+      choices: shuffleChoices(uniq, dateKey + ':' + word),
+      examplePt,
+      exampleEn,
+      topic: typeof it.topic === 'string' ? it.topic.trim().slice(0, 40) : '',
     });
   }
   return out;

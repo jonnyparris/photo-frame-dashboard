@@ -89,6 +89,7 @@
       return {
         id: x.id,
         url: immichBase(c) + '/api/assets/' + x.id + '/thumbnail' + kq,
+        // Use Immich's ~1440px preview instead of /original: fits the A33's 1 GB RAM and avoids WebView 106 HEIC failures.
         full: immichBase(c) + '/api/assets/' + x.id + '/thumbnail?size=preview&apiKey=' + encodeURIComponent(c.key),
         o: (w != null && h != null && w < h) ? 'p' : 'l',
         date: when, from: 'ruskin', tag: tag, fav: !!x.isFavorite
@@ -166,8 +167,22 @@
 
   function loadNews() {
     api('news').then(function (res) {
-      if (res && res.sections) { D.news = res; App.emit('data'); }
-    }).catch(function () {});
+      if (!res || !res.sections) return;
+      var prev = (D.news && D.news.sections) || {};
+      var merged = {};
+      var keys = Object.keys(Object.assign({}, prev, res.sections));
+      var anyFresh = false;
+      keys.forEach(function (k) {
+        var fresh = res.sections[k];
+        if (Array.isArray(fresh) && fresh.length) { merged[k] = fresh; anyFresh = true; }
+        else merged[k] = prev[k] || [];
+      });
+      D.news = { updated: anyFresh ? (res.updated || '') : ((D.news && D.news.updated) || ''), sections: merged };
+      D.newsLoaded = true;
+      App.emit('data');
+    }).catch(function () {
+      if (!D.newsLoaded) { D.newsLoaded = true; App.emit('data'); }
+    });
   }
 
   function loadPtQuiz() {

@@ -1,7 +1,7 @@
 // News & Briefing view: Portugal, UK, World & Tech, Grafana headlines + NET stock + daily B2 PT-PT vocab quiz.
 (function () {
   'use strict';
-  var D = window.DATA, V = { tab: 'headlines', qIdx: 0 };
+  var D = window.DATA, V = { tab: 'headlines', qIdx: 0, progCache: {}, lastQuizId: '' };
 
   function relTime(iso) {
     if (!iso) return '';
@@ -42,23 +42,43 @@
       '</div>';
   }
 
-  // ---- PT Quiz persistence (per Lisbon date)
-  function quizKey(date) { return 'homehq:ptquiz:' + date; }
-  function loadProgress(date) {
-    try {
-      var raw = localStorage.getItem(quizKey(date));
-      if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    return { answers: {} };
+  // ---- PT Quiz persistence (keyed by date + hash of words, answers, and choices)
+  function quizId(q) {
+    if (!q || !Array.isArray(q.items)) return '';
+    var sig = (q.date || '') + ':' + (q.source || '') + ':' + JSON.stringify(q.items.map(function (it) {
+      return [it.word, it.answer, it.choices];
+    }));
+    var h = 2166136261;
+    for (var i = 0; i < sig.length; i++) h = Math.imul(h ^ sig.charCodeAt(i), 16777619);
+    return (q.date || '') + ':' + (h >>> 0).toString(36);
   }
-  function saveProgress(date, prog) {
-    try { localStorage.setItem(quizKey(date), JSON.stringify(prog)); } catch (e) {}
+  function quizKey(id) { return 'homehq:ptquiz:' + id; }
+  function loadProgress(q) {
+    var id = quizId(q);
+    if (!id) return { answers: {} };
+    if (V.progCache[id]) return V.progCache[id];
+    var prog = { answers: {} };
+    try {
+      var raw = localStorage.getItem(quizKey(id));
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.answers && typeof parsed.answers === 'object') prog = { answers: parsed.answers };
+      }
+    } catch (e) {}
+    V.progCache[id] = prog;
+    return prog;
+  }
+  function saveProgress(q, prog) {
+    var id = quizId(q);
+    if (!id) return;
+    V.progCache[id] = prog;
+    try { localStorage.setItem(quizKey(id), JSON.stringify(prog)); } catch (e) {}
   }
 
   function quizStats() {
     var q = D.ptQuiz;
     if (!q || !q.items || !q.items.length) return { done: 0, right: 0, total: 5 };
-    var p = loadProgress(q.date);
+    var p = loadProgress(q);
     var done = 0, right = 0;
     q.items.forEach(function (it, i) {
       var pick = p.answers[i];
@@ -76,15 +96,16 @@
 
   function renderHeadlines() {
     var sec = (D.news && D.news.sections) || {};
+    var emptyText = D.newsLoaded ? 'Headlines unavailable' : 'Fetching headlines…';
     return '<div class="nw-grid">' + SECTIONS.map(function (s) {
-      var items = (sec[s.key] || []).slice(0, 4);
+      var items = (sec[s.key] || []).slice(0, 3);
       var rows = items.length ? items.map(function (it, idx) {
         var age = relTime(it.pubDate);
         return '<button class="nw-item" data-sec="' + s.key + '" data-idx="' + idx + '">' +
           '<span class="nw-meta"><b>' + App.esc(it.source || s.title) + '</b>' + (age ? '<span>' + age + '</span>' : '') + '</span>' +
           '<span class="nw-title">' + App.esc(it.title) + '</span>' +
           '</button>';
-      }).join('') : '<div class="nw-empty serif"><i>Fetching headlines…</i></div>';
+      }).join('') : '<div class="nw-empty serif"><i>' + emptyText + '</i></div>';
       return '<div class="nw-card card" style="--sec:' + s.accent + '">' +
         '<div class="nw-card-head"><i class="nw-dot"></i><span class="label">' + s.title + '</span></div>' +
         '<div class="nw-list">' + rows + '</div>' +
@@ -97,7 +118,10 @@
     if (!q || !q.items || !q.items.length) {
       return '<div class="qz-wrap card"><div class="nw-empty serif"><i>Preparing today\u2019s Portuguese B2 quiz…</i></div></div>';
     }
-    var prog = loadProgress(q.date);
+    var qid = quizId(q);
+    if (V.lastQuizId && V.lastQuizId !== qid) V.qIdx = 0;
+    V.lastQuizId = qid;
+    var prog = loadProgress(q);
     var total = q.items.length;
     var stats = quizStats();
     var idx = Math.max(0, Math.min(total - 1, V.qIdx));
@@ -200,7 +224,7 @@
     if (tab) {
       V.tab = tab.dataset.ntab;
       if (V.tab === 'quiz' && D.ptQuiz && D.ptQuiz.items) {
-        var p = loadProgress(D.ptQuiz.date);
+        var p = loadProgress(D.ptQuiz);
         var firstOpen = D.ptQuiz.items.findIndex(function (_, i) { return !p.answers[i]; });
         if (firstOpen >= 0) V.qIdx = firstOpen;
       }
@@ -217,16 +241,16 @@
     if (pick && D.ptQuiz && D.ptQuiz.items) {
       var q = D.ptQuiz, it = q.items[V.qIdx];
       if (!it) return;
-      var prog = loadProgress(q.date);
+      var prog = loadProgress(q);
       if (prog.answers[V.qIdx]) return;
       prog.answers[V.qIdx] = it.choices[Number(pick.dataset.qpick)];
-      saveProgress(q.date, prog);
+      saveProgress(q, prog);
       render();
       return;
     }
 
     if (e.target.closest('[data-qreset]') && D.ptQuiz) {
-      saveProgress(D.ptQuiz.date, { answers: {} });
+      saveProgress(D.ptQuiz, { answers: {} });
       V.qIdx = 0;
       render();
     }
