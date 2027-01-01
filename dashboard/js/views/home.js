@@ -218,10 +218,17 @@
           if (wx) { App.wxSheet(); return; }
           var ev = e.target.closest('[data-ev]');
           if (ev) { App.eventSheet(App.findEvent(ev.dataset.ev)); return; }
+          var ph = e.target.closest('.h-photo');
+          if (ph) {
+            var cur = V.slides && V.slides.current;
+            var photo = cur && cur.photos && cur.photos[0];
+            App.go('photos', photo ? { photo: photo } : undefined);
+            return;
+          }
           var g = e.target.closest('[data-go]');
           if (g) App.go(g.dataset.go);
         });
-        V.slides = new App.Slideshow(el.querySelector('.h-photo-stage'), { layout: 'cover', captions: false, interval: 12000, onChange: photoCaption });
+        V.slides = new App.Slideshow(el.querySelector('.h-photo-stage'), { layout: 'cover', captions: false, onChange: photoCaption });
       }
       paint();
       V.slides.start();

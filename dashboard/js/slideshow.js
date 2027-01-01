@@ -65,9 +65,32 @@
     }
   };
 
+  // One slow, calm pace everywhere (photos view, home tile, ambient frame). The Photos view
+  // exposes a 60s / 90s / 300s toggle; the choice is remembered on the frame.
+  App.SLIDE_MS = 90000;
+  var SLIDE_KEY = 'duvland.slideMs';
+  var SLIDE_CHOICES = [60000, 90000, 300000];
+  App.SLIDE_CHOICES = SLIDE_CHOICES;
+  App.slideMs = function () {
+    try {
+      var v = parseInt(localStorage.getItem(SLIDE_KEY), 10);
+      if (SLIDE_CHOICES.indexOf(v) > -1) return v;
+    } catch (e) { /* storage unavailable */ }
+    return App.SLIDE_MS;
+  };
+  var shows = [];
+  App.setSlideMs = function (ms) {
+    if (SLIDE_CHOICES.indexOf(ms) < 0) ms = App.SLIDE_MS;
+    try { localStorage.setItem(SLIDE_KEY, String(ms)); } catch (e) { /* storage unavailable */ }
+    shows.forEach(function (s) { s.setInterval(ms); });
+    App.emit('slide-ms', ms);
+  };
+
   App.Slideshow = function (el, opts) {
     this.el = el;
-    this.o = Object.assign({ layout: 'auto', interval: 15000, captions: true }, opts || {});
+    this.o = Object.assign({ layout: 'auto', captions: true }, opts || {});
+    if (this.o.interval == null) this.o.interval = App.slideMs();
+    shows.push(this);
     this.queue = [];
     this.history = [];
     this.count = 0;
@@ -159,6 +182,14 @@
     this.restart();
   };
   S.setLayout = function (l) { this.o.layout = l; this.next(); };
+  S.setInterval = function (ms) { this.o.interval = ms; if (this.timer) this.restart(); };
+  // Jump straight to one specific photo (used when a photo is tapped on the home tile).
+  S.showPhoto = function (p) {
+    if (!p) return;
+    this.queue = this.queue.filter(function (x) { return x !== p; });
+    this.render({ layout: 'cover', photos: [p] });
+    this.restart();
+  };
   S.restart = function () {
     var self = this;
     clearInterval(this.timer);

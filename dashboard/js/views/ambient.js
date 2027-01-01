@@ -36,7 +36,7 @@
   App.on('ready', function () {
     $('#ambient').innerHTML = '<div class="amb-stage"></div><div class="amb-scrim"></div><div class="amb-info"></div>';
     $('#night').innerHTML = '<div class="nt-inner"></div>';
-    amb.show = new App.Slideshow($('#ambient .amb-stage'), { layout: 'cover', captions: false, interval: 14000 });
+    amb.show = new App.Slideshow($('#ambient .amb-stage'), { layout: 'cover', captions: false });
     $('#ambient').addEventListener('click', function () { App.setMode('day'); App.go('home'); });
     $('#night').addEventListener('click', function () { App.setMode('nightdash'); });
   });
@@ -49,4 +49,8 @@
     App.resetIdle();
   });
   App.on('minute', paint);
+  // Photos can arrive after ambient has already started; kick it once there is something to show.
+  App.on('data', function () {
+    if (App.mode === 'ambient' && amb.show && !amb.show.current && D.photos.length) amb.show.next();
+  });
 })();
